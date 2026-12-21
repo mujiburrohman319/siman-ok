@@ -17,7 +17,7 @@ test('daftar transisi di firestore.rules sama dengan src/lib/tiket.js', () => {
 test('setiap aksi berasal dan menuju status yang terdefinisi; posisi sesuai peran pemegang', () => {
   for (const a of AKSI_TIKET) {
     assert.ok(STATUS_TIKET[a.dari] && STATUS_TIKET[a.ke], a.kode)
-    assert.equal(STATUS_TIKET[a.dari].posisi, a.peran, `${a.kode}: hanya pemegang tiket yang bertindak`)
+    if (!a.luarPosisi) assert.equal(STATUS_TIKET[a.dari].posisi, a.peran, `${a.kode}: hanya pemegang tiket yang bertindak`)
   }
 })
 
@@ -30,7 +30,7 @@ test('peran: KPB ditunjuk, atau semua anggota bila belum ada yang ditunjuk; anal
   assert.deepEqual(peranDi('dosen', satker, { isStaff: true }), ['koordinator'])
 })
 
-test('alur lengkap: operator → KPB → koordinator → analis → koordinator → disetujui', () => {
+test('alur lengkap: operator → KPB → koordinator → analis → koordinator (SK) → tindak lanjut satker → KPB → selesai', () => {
   let t = { status: '1.1' }
   const langkah = [
     ['kirim', aktor('op', ['operator'])],
@@ -38,6 +38,11 @@ test('alur lengkap: operator → KPB → koordinator → analis → koordinator 
     ['disposisi', aktor('dosen', ['koordinator']), { analisUid: 'an', analisNama: 'Analis' }],
     ['selesai_analisis', aktor('an', ['analis'])],
     ['setujui', aktor('dosen', ['koordinator'])],
+    ['ralat', aktor('dosen', ['koordinator'])],
+    ['lapor_tl', aktor('op', ['operator'])],
+    ['kembalikan_tl', aktor('kpb', ['operator', 'kpb'])],
+    ['lapor_tl', aktor('op', ['operator'])],
+    ['selesai', aktor('kpb', ['operator', 'kpb'])],
   ]
   const log = []
   for (const [k, a, o = {}] of langkah) {
@@ -48,7 +53,7 @@ test('alur lengkap: operator → KPB → koordinator → analis → koordinator 
   assert.equal(t.status, '9.1')
   assert.equal(t.posisi, null)
   assert.equal(t.analisUid, 'an')
-  assert.deepEqual(log.map((l) => `${l.dari}>${l.ke}`), ['1.1>1.2', '1.2>2.1', '2.1>2.2', '2.2>2.3', '2.3>9.1'])
+  assert.deepEqual(log.map((l) => `${l.dari}>${l.ke}`), ['1.1>1.2', '1.2>2.1', '2.1>2.2', '2.2>2.3', '2.3>3.1', '3.1>3.1', '3.1>3.2', '3.2>3.1', '3.1>3.2', '3.2>9.1'])
 })
 
 test('validasi: catatan wajib, peran salah, status salah, analis lain, tiket selesai, disposisi tanpa analis', () => {

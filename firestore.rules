@@ -34,8 +34,8 @@ service cloud.firestore {
     // Tabel transisi tiket "dari>ke:peran". WAJIB sama dengan AKSI_TIKET di src/lib/tiket.js (dijaga tests/tiket.test.js).
     function TRANSISI_TIKET() {
       return ['1.1>1.2:operator', '1.1>9.3:operator', '1.2>1.1:kpb', '1.2>2.1:kpb', '2.1>1.1:koordinator',
-        '2.1>2.2:koordinator', '2.2>1.1:analis', '2.2>2.3:analis', '2.3>2.2:koordinator', '2.3>9.1:koordinator',
-        '2.3>9.2:koordinator'];
+        '2.1>2.2:koordinator', '2.2>1.1:analis', '2.2>2.3:analis', '2.3>2.2:koordinator', '2.3>3.1:koordinator',
+        '2.3>9.2:koordinator', '3.1>3.1:koordinator', '3.1>3.2:operator', '3.2>3.1:kpb', '3.2>9.1:kpb'];
     }
     function STATUS_AKHIR_TIKET() { return ['9.1', '9.2', '9.3']; }
     function isApip(s) { return signedIn() && request.auth.uid in satkerDoc(s).get('apipUids', []); }
@@ -141,13 +141,16 @@ service cloud.firestore {
           && request.resource.data.dibuatOleh == request.auth.uid
           && !('analisUid' in request.resource.data) && !('keputusan' in request.resource.data)
           && logBaru();
-        allow update: if (request.resource.data.status != resource.data.status
-            && bolehTransisi() && logBaru()
-            && berubah().hasOnly(['status', 'posisi', 'logTerakhir', 'statusSejak', 'analisUid', 'analisNama', 'keputusan', 'updatedAt'])
-            && (!berubah().hasAny(['analisUid', 'analisNama', 'keputusan']) || transisi('koordinator'))
+        // (1) perpindahan status (termasuk ralat SK 3.1>3.1 oleh koordinator) dengan log baru;
+        // (2) operator menyunting draf; (3) satker mengisi langkah tindak lanjut setelah SK terbit.
+        allow update: if (bolehTransisi() && logBaru()
+            && berubah().hasOnly(['status', 'posisi', 'logTerakhir', 'statusSejak', 'analisUid', 'analisNama', 'keputusan', 'tindakLanjut', 'updatedAt'])
+            && (!berubah().hasAny(['analisUid', 'analisNama', 'keputusan', 'tindakLanjut']) || transisi('koordinator'))
             && request.resource.data.statusSejak == request.time)
           || (request.resource.data.status == resource.data.status && resource.data.status == '1.1' && isMember(s)
-            && berubah().hasOnly(['judul', 'data', 'updatedAt']));
+            && berubah().hasOnly(['judul', 'data', 'updatedAt']))
+          || (request.resource.data.status == resource.data.status && resource.data.status == '3.1' && isMember(s)
+            && berubah().hasOnly(['tindakLanjut', 'updatedAt']));
         allow delete: if false;
 
         match /log/{l} {
@@ -161,6 +164,18 @@ service cloud.firestore {
             && (request.resource.data.catatan.size() > 0 || (request.resource.data.aksi == 'buat' && !exists(tiketPath())));
           allow update, delete: if false;
         }
+      }
+
+      // Surat Keputusan: diterbitkan koordinator KPKNL (dosen) saat menyetujui tiket. Satker hanya dapat merekam
+      // SK lama (terbit di luar aplikasi) dengan lama == true. SK tidak dihapus; ralat oleh dosen.
+      match /sk/{id} {
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
+        allow create: if isStaff() || (isMember(s)
+          && request.resource.data.lama == true
+          && !('tiketId' in request.resource.data)
+          && request.resource.data.dibuatOleh == request.auth.uid);
+        allow update: if isStaff();
+        allow delete: if false;
       }
 
       // Nomor urut tiket per modul per tahun: hanya naik satu.
@@ -270,7 +285,7 @@ service cloud.firestore {
         allow delete: if isStaff();
       }
 
-      // Lampiran: maks. 2 MB (≤ 3 potongan base64), format gambar/PDF. Lampiran transaksi tidak dapat dihapus
+      // Lampiran: maks. 2 MB (≤ 3 potongan base64), format gambar/PDF (dokumen tiket hanya PDF). Lampiran transaksi tidak dapat dihapus
       // (bagian jejak audit); foto/dokumen aset dapat dihapus pengunggahnya atau dosen.
       match /lampiran/{id} {
         function bolehHapus(d) { return isStaff() || (d.dibuatOleh == request.auth.uid && d.induk.tipe == 'aset'); }
@@ -279,6 +294,7 @@ service cloud.firestore {
         allow create: if (isStaff() || isMember(s) || (isAnalis(s) && request.resource.data.induk.tipe == 'tiket'))
           && request.resource.data.dibuatOleh == request.auth.uid
           && request.resource.data.induk.tipe in ['aset', 'transaksi', 'tiket']
+          && (request.resource.data.induk.tipe != 'tiket' || request.resource.data.tipe == 'application/pdf')
           && request.resource.data.tipe in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
           && request.resource.data.ukuran <= 2097152
           && request.resource.data.jumlahPotong >= 1 && request.resource.data.jumlahPotong <= 3;

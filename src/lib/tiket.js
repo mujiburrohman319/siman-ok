@@ -16,7 +16,9 @@ export const STATUS_TIKET = {
   '2.1': { label: 'Menunggu disposisi', posisi: 'koordinator', tone: 'blue' },
   '2.2': { label: 'Analisis', posisi: 'analis', tone: 'blue' },
   '2.3': { label: 'Menunggu keputusan', posisi: 'koordinator', tone: 'blue' },
-  '9.1': { label: 'Disetujui', posisi: null, akhir: true, tone: 'teal' },
+  '3.1': { label: 'Tindak lanjut satker', posisi: 'operator', tone: 'violet' },
+  '3.2': { label: 'Pemeriksaan tindak lanjut', posisi: 'kpb', tone: 'violet' },
+  '9.1': { label: 'Selesai', posisi: null, akhir: true, tone: 'teal' },
   '9.2': { label: 'Ditolak', posisi: null, akhir: true, tone: 'rose' },
   '9.3': { label: 'Dibatalkan', posisi: null, akhir: true, tone: 'slate' },
 }
@@ -32,9 +34,17 @@ export const AKSI_TIKET = [
   { kode: 'selesai_analisis', label: 'Selesai analisis', dari: '2.2', ke: '2.3', peran: 'analis' },
   { kode: 'minta_kelengkapan', label: 'Minta kelengkapan ke satker', dari: '2.2', ke: '1.1', peran: 'analis', kembali: true },
   { kode: 'revisi_analisis', label: 'Kembalikan ke analis', dari: '2.3', ke: '2.2', peran: 'koordinator', kembali: true },
-  { kode: 'setujui', label: 'Setujui', dari: '2.3', ke: '9.1', peran: 'koordinator' },
+  { kode: 'setujui', label: 'Setujui & terbitkan SK', dari: '2.3', ke: '3.1', peran: 'koordinator' },
   { kode: 'tolak', label: 'Tolak', dari: '2.3', ke: '9.2', peran: 'koordinator', bahaya: true },
+  // Tahap 3 — tindak lanjut oleh satker setelah SK terbit
+  { kode: 'ralat', label: 'Ralat SK', dari: '3.1', ke: '3.1', peran: 'koordinator', kembali: true, luarPosisi: true },
+  { kode: 'lapor_tl', label: 'Laporkan tindak lanjut ke KPB', dari: '3.1', ke: '3.2', peran: 'operator' },
+  { kode: 'kembalikan_tl', label: 'Kembalikan tindak lanjut', dari: '3.2', ke: '3.1', peran: 'kpb', kembali: true },
+  { kode: 'selesai', label: 'Tutup tiket (selesai)', dari: '3.2', ke: '9.1', peran: 'kpb' },
 ]
+
+/** Tahap pengelolaan menurut status: permohonan (satker), penetapan (KPKNL), tindak lanjut (satker). */
+export const tahapTiket = (status) => ({ 1: 'permohonan', 2: 'penetapan', 3: 'tindak_lanjut' }[String(status)[0]] || 'selesai')
 
 export class TiketError extends Error {}
 

@@ -360,6 +360,10 @@ describe('lampiran', () => {
     await assertFails(unggah(mhs1(), meta({ dibuatOleh: 'apip1' })))
     await assertFails(unggah(mhs2(), meta({ dibuatOleh: 'mhs2' })))
   })
+  test('dokumen tiket hanya PDF', async () => {
+    await assertFails(unggah(mhs1(), meta({ induk: { tipe: 'tiket', id: 't1' } })))
+    await assertSucceeds(unggah(mhs1(), meta({ tipe: 'application/pdf', induk: { tipe: 'tiket', id: 't1' }, jenisDokumen: 'Surat Permohonan' })))
+  })
   test('lampiran transaksi tidak dapat dihapus; foto aset dapat dihapus pengunggahnya', async () => {
     const t = await unggah(mhs1(), meta({ induk: { tipe: 'transaksi', id: 't1' } }))
     await assertFails(mhs1().doc(`satker/s1/lampiran/${t}`).delete())
@@ -480,7 +484,9 @@ describe('tiket ala SIMAN (R4a)', () => {
   })
   test('koordinator memutus; tiket selesai tidak dapat berpindah lagi; log tidak dapat diubah', async () => {
     await ke('2.3', { analisUid: 'mhs2' })
-    await assertSucceeds(pindah(dosen(), 'dosen', '2.3', '9.1', { extra: { keputusan: { nomorSK: 'S-1' } } }))
+    await assertFails(pindah(dosen(), 'dosen', '2.3', '9.1', { extra: { keputusan: { nomorSK: 'S-1' } } })) // wajib lewat tindak lanjut
+    await assertSucceeds(pindah(dosen(), 'dosen', '2.3', '3.1', { extra: { keputusan: { nomorSK: 'S-1' }, tindakLanjut: {} } }))
+    await ke('9.1')
     await assertFails(pindah(dosen(), 'dosen', '9.1', '2.3'))
     const log = (await env.withSecurityRulesDisabled(async (c) => (await c.firestore().collection(`${T}/log`).get()).docs[0].id))
     await assertFails(dosen().doc(`${T}/log/${log}`).update({ catatan: 'ubah' }))
@@ -502,5 +508,50 @@ describe('tiket ala SIMAN (R4a)', () => {
     await assertFails(mhs1().doc('satker/s1/penomoran/pengelolaan-2027').update({ n: 3 }))
     await assertSucceeds(mhs1().doc('satker/s1/penomoran/pengelolaan-2027').update({ n: 2 }))
     await assertFails(mhs1().doc('kelas/k1/penugasan/mhs1').set({ peran: ['analis_kpknl'], satkerTugas: ['s2'] }))
+  })
+})
+
+describe('pengelolaan tiga tahap (R4b)', () => {
+  const T = 'satker/s1/tiket/t1'
+  beforeEach(() => env.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore()
+    await db.doc('satker/s1').update({ kpbUids: ['mhs1'] })
+    await db.doc(T).set({ modul: 'pengelolaan', jenis: 'sewa', status: '3.1', posisi: 'operator', asetIds: ['a1'], dibuatOleh: 'apip1', logTerakhir: 'l0', data: {}, keputusan: { nomorSK: 'S-1', tanggal: '2027-01-02' }, tindakLanjut: {} })
+  }))
+  function pindah(db, uid, dari, ke, { catatan = 'catatan', extra = {} } = {}) {
+    const l = db.collection(`${T}/log`).doc()
+    const b = db.batch()
+    b.update(db.doc(T), { status: ke, logTerakhir: l.id, statusSejak: FieldValue.serverTimestamp(), ...extra })
+    b.set(l, { aksi: 'a', dari, ke, peran: 'p', uid, nama: uid, catatan, waktu: FieldValue.serverTimestamp() })
+    return b.commit()
+  }
+  test('satker mengisi tindak lanjut pada 3.1, tetapi tidak dapat mengubah keputusan atau mengisi di status lain', async () => {
+    await assertSucceeds(apip1().doc(T).update({ 'tindakLanjut.perjanjian': { selesai: true, nomor: 'P-1' } }))
+    await assertFails(apip1().doc(T).update({ 'keputusan.nomorSK': 'palsu' }))
+    await assertFails(mhs2().doc(T).update({ 'tindakLanjut.perjanjian': { selesai: true } }))
+    await env.withSecurityRulesDisabled((c) => c.firestore().doc(T).update({ status: '3.2' }))
+    await assertFails(apip1().doc(T).update({ 'tindakLanjut.perjanjian': { selesai: false } }))
+  })
+  test('ralat SK (3.1 → 3.1) hanya koordinator, dengan log dan catatan', async () => {
+    await assertFails(pindah(mhs1(), 'mhs1', '3.1', '3.1', { extra: { keputusan: { nomorSK: 'S-2' } } }))
+    await assertFails(pindah(dosen(), 'dosen', '3.1', '3.1', { catatan: '', extra: { keputusan: { nomorSK: 'S-2' } } }))
+    await assertSucceeds(pindah(dosen(), 'dosen', '3.1', '3.1', { extra: { keputusan: { nomorSK: 'S-2' } } }))
+  })
+  test('operator melapor tindak lanjut; hanya KPB yang menutup tiket', async () => {
+    await assertSucceeds(pindah(apip1(), 'apip1', '3.1', '3.2'))
+    await assertFails(pindah(apip1(), 'apip1', '3.2', '9.1')) // apip1 bukan KPB yang ditunjuk
+    await assertSucceeds(pindah(mhs1(), 'mhs1', '3.2', '9.1'))
+  })
+  test('SK: diterbitkan dosen; satker hanya merekam SK lama; tidak dapat diubah/dihapus satker', async () => {
+    const sk = { nomor: 'S-9', tanggal: '2026-05-01', jenis: 'sewa', asetIds: ['a1'] }
+    await assertFails(mhs1().doc('satker/s1/sk/x').set({ ...sk, lama: false, dibuatOleh: 'mhs1' }))
+    await assertFails(mhs1().doc('satker/s1/sk/x').set({ ...sk, lama: true, tiketId: 't1', dibuatOleh: 'mhs1' }))
+    await assertSucceeds(mhs1().doc('satker/s1/sk/lama1').set({ ...sk, lama: true, dibuatOleh: 'mhs1' }))
+    await assertSucceeds(dosen().doc('satker/s1/sk/baru1').set({ ...sk, lama: false, tiketId: 't1' }))
+    await assertFails(mhs1().doc('satker/s1/sk/lama1').update({ nomor: 'ubah' }))
+    await assertFails(mhs1().doc('satker/s1/sk/lama1').delete())
+    await assertSucceeds(dosen().doc('satker/s1/sk/baru1').update({ nomor: 'S-9A' }))
+    await assertFails(mhs2().doc('satker/s1/sk/baru1').get())
+    await assertSucceeds(mhs1().doc('satker/s1/sk/baru1').get())
   })
 })

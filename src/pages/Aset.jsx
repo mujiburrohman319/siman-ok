@@ -9,6 +9,11 @@ import PerluSatker from '../components/PerluSatker.jsx'
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Paging, Select, Table, Td, TombolEkspor, usePaging } from '../components/ui.jsx'
 import { useToast } from '../components/umpan.jsx'
 import Lampiran from '../components/Lampiran.jsx'
+import { BadgeStatusTiket } from '../components/TiketDetail.jsx'
+import { useCollection } from '../lib/hooks.js'
+import { JENIS_USULAN } from '../lib/bmn.js'
+import { statusJangkaWaktu } from '../lib/pengelolaan.js'
+import { where } from 'firebase/firestore'
 
 export const toneKondisi = { B: 'teal', RR: 'amber', RB: 'rose' }
 export const toneStatus = { aktif: 'teal', rusak_berat: 'rose', hilang: 'rose', dihentikan: 'amber', dihapus: 'slate' }
@@ -158,6 +163,8 @@ function DetailAset({ aset }) {
 
       <Lampiran induk={{ tipe: 'aset', id: aset.id }} bolehUnggah={bisaEdit} />
 
+      <TiketDanSK satkerId={satkerId} asetId={aset.id} />
+
       <div>
         <h4 className="mb-2 text-sm font-semibold text-slate-700">Riwayat transaksi</h4>
         <Table head={['Tanggal', 'Transaksi', 'Dokumen sumber', { label: 'Nilai', right: true }]} empty={riwayat.length ? null : 'Belum ada transaksi.'}>
@@ -181,3 +188,41 @@ const Info = ({ k, v }) => (
     <dd className="font-medium text-slate-800">{v || '—'}</dd>
   </div>
 )
+
+/** Tiket pengelolaan (aktif & selesai) dan Surat Keputusan yang memuat aset ini. */
+function TiketDanSK({ satkerId, asetId }) {
+  const tiket = useCollection(['satker', satkerId, 'tiket'], [where('asetIds', 'array-contains', asetId)], [asetId]).data
+  const sk = useCollection(['satker', satkerId, 'sk'], [where('asetIds', 'array-contains', asetId)], [asetId]).data
+  if (!tiket.length && !sk.length) return null
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <div>
+        <h4 className="mb-2 text-sm font-semibold text-slate-700">Tiket ({tiket.length})</h4>
+        <Table head={['Nomor', 'Jenis', 'Status']} empty={tiket.length ? null : 'Belum ada tiket.'}>
+          {tiket.map((t) => (
+            <tr key={t.id}>
+              <Td className="font-mono text-xs">{t.nomor}</Td>
+              <Td>{JENIS_USULAN[t.jenis]?.nama || t.jenis}</Td>
+              <Td><BadgeStatusTiket s={t.status} /></Td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+      <div>
+        <h4 className="mb-2 text-sm font-semibold text-slate-700">Penggunaan & pemanfaatan — SK ({sk.length})</h4>
+        <Table head={['Nomor SK', 'Jenis', 'Jangka waktu']} empty={sk.length ? null : 'Belum ada SK.'}>
+          {sk.map((x) => {
+            const jw = statusJangkaWaktu(x.jangkaWaktu)
+            return (
+              <tr key={x.id}>
+                <Td><span className="block text-sm">{x.nomor}</span><span className="text-xs text-slate-500">{tanggalID(x.tanggal)}{x.lama ? ' · SK lama' : ''}</span></Td>
+                <Td>{x.namaJenis}</Td>
+                <Td className="text-xs">{jw ? <Badge tone={jw.tone}>{jw.label}</Badge> : '—'}</Td>
+              </tr>
+            )
+          })}
+        </Table>
+      </div>
+    </div>
+  )
+}
