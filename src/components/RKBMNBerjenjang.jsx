@@ -1,5 +1,6 @@
 // RKBMN berjenjang (R5b): tahapan, verifikasi Eselon I / Pengguna Barang, penelitian analis KPKNL,
 // dan antrean verifikator di Tugas Saya. Logika murni ada di src/lib/perencanaan.js.
+import { catatGalatKueri } from '../lib/galatKueri.js'
 import { useEffect, useMemo, useState } from 'react'
 import { collection, onSnapshot, query, where } from 'firebase/firestore'
 import { Check, ClipboardCheck, FileDown } from 'lucide-react'
@@ -217,7 +218,7 @@ export function useAntreanRKBMN() {
     const henti = satkerIds.map((s) =>
       onSnapshot(query(collection(db, 'satker', s, 'rkbmn'), where('status', 'in', ['verif_es1', 'verif_pb', 'diajukan'])),
         (snap) => setData((d) => ({ ...d, [s]: snap.docs.map((x) => ({ id: x.id, satkerId: s, ...x.data() })) })),
-        () => setData((d) => ({ ...d, [s]: [] }))))
+        (e) => { setData((d) => ({ ...d, [s]: [] })); catatGalatKueri('Antrean RKBMN verifikator', e) }))
     return () => henti.forEach((h) => h())
   }, [satkerIds.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => Object.values(data).flat()

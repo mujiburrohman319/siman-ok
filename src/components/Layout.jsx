@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   Gauge,
   LayoutDashboard, Boxes, ArrowLeftRight, FileBarChart, ClipboardList, Send, ScanSearch, Gavel, School, Settings2, LogOut, Menu, X,
-  FlaskConical, Building2, ChevronsUpDown, ShieldCheck, BookOpenCheck, Package, GitCompareArrows, Users, Inbox,
+  FlaskConical, Building2, ChevronsUpDown, ShieldCheck, BookOpenCheck, Package, GitCompareArrows, Users, Inbox, Stethoscope,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
@@ -12,6 +12,7 @@ import { Loading } from './ui.jsx'
 import BannerVerifikasi from './BannerVerifikasi.jsx'
 import { useTugasSaya } from '../lib/tugas.js'
 import { useAntreanRKBMN } from './RKBMNBerjenjang.jsx'
+import { useGalatKueri } from '../lib/galatKueri.js'
 
 const MENU = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -36,6 +37,7 @@ const MENU_DOSEN = [
   { to: '/kelas', label: 'Kelas & Satker', icon: School },
   { to: '/pengguna', label: 'Pengguna', icon: Users },
   { to: '/referensi', label: 'Referensi', icon: Settings2 },
+  { to: '/kesiapan', label: 'Cek kesiapan', icon: Stethoscope },
 ]
 
 const inisial = (nama = '') => nama.split(' ').filter((w) => /^[A-Za-z]/.test(w) && !w.endsWith('.')).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
@@ -158,6 +160,7 @@ export default function Layout() {
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
           <BannerVerifikasi />
+          {isStaff && <BannerGalat />}
           <Suspense fallback={<Loading />}>
             {/* key per rute: animasi diputar ulang setiap berpindah halaman */}
             <div key={lokasi.pathname} className="animasi-halaman">
@@ -166,6 +169,19 @@ export default function Layout() {
           </Suspense>
         </main>
       </div>
+    </div>
+  )
+}
+
+/** Dosen: kueri realtime gagal (biasanya indeks/rules di proyek sungguhan) → arahkan ke Cek kesiapan. */
+function BannerGalat() {
+  const galat = useGalatKueri()
+  const lokasi = useLocation()
+  if (!galat.length || lokasi.pathname === '/kesiapan') return null
+  return (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
+      <span>{galat.length} kueri gagal ({galat.map((g) => g.label).join(', ')}) — kemungkinan indeks belum dibuat atau rules belum diperbarui.</span>
+      <NavLink to="/kesiapan" className="font-medium underline">Buka Cek kesiapan</NavLink>
     </div>
   )
 }
