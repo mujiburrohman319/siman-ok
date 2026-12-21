@@ -47,3 +47,17 @@ export function base64KeBlob(base64, type) {
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
   return new Blob([arr], { type })
 }
+
+export const MAKS_THUMB = 40_000 // karakter data URL thumbnail foto utama (disimpan di dokumen aset)
+/** Thumbnail persegi (default 160 px, JPEG) sebagai data URL untuk foto utama di daftar aset. */
+export async function buatThumbnail(blob, sisi = 160) {
+  const bmp = await createImageBitmap(blob)
+  const s = Math.min(bmp.width, bmp.height)
+  const canvas = Object.assign(document.createElement('canvas'), { width: sisi, height: sisi })
+  canvas.getContext('2d').drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, sisi, sisi)
+  for (const q of [0.75, 0.55, 0.4]) {
+    const url = canvas.toDataURL('image/jpeg', q)
+    if (url.length <= MAKS_THUMB) return url
+  }
+  throw new Error('Thumbnail terlalu besar')
+}

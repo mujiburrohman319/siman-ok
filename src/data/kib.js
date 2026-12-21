@@ -36,6 +36,8 @@ export const KIB = {
       { k: 'noRangka', l: 'Nomor rangka' },
       { k: 'noMesin', l: 'Nomor mesin' },
       { k: 'bpkb', l: 'Nomor BPKB' },
+      { k: 'stnk', l: 'Nomor STNK' },
+      { k: 'stnkBerlaku', l: 'STNK berlaku s.d.', t: 'date' },
       { k: 'tahunPembuatan', l: 'Tahun pembuatan', t: 'number' },
     ],
   },

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { where } from 'firebase/firestore'
-import { Eye, FileText, ImageIcon, Paperclip, Trash2, Upload } from 'lucide-react'
+import { Eye, FileText, ImageIcon, Paperclip, Star, Trash2, Upload } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useCollection } from '../lib/hooks.js'
@@ -14,7 +14,7 @@ import { useKonfirmasi, useToast } from './umpan.jsx'
  * Daftar + unggah lampiran untuk satu aset, transaksi, atau tiket. induk = {tipe: 'aset'|'transaksi'|'tiket', id}.
  * jenisDokumen = pilihan jenis dokumen (tiket); dokumen tiket hanya PDF.
  */
-export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOverride, jenisDokumen = null }) {
+export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOverride, jenisDokumen = null, fotoUtamaId = null, onFotoUtama = null }) {
   const { user, isStaff } = useAuth()
   const aktif = useSatker()
   const satkerId = satkerIdOverride || aktif.satkerId
@@ -61,6 +61,7 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
   async function hapus(l) {
     if (!(await konfirmasi({ judul: `Hapus ${l.nama}?`, pesan: 'Lampiran dihapus permanen.', ya: 'Hapus', bahaya: true }))) return
     await hapusLampiran(satkerId, l)
+    if (onFotoUtama && l.id === fotoUtamaId) await onFotoUtama(null)
     toast.info('Lampiran dihapus.')
   }
 
@@ -97,6 +98,9 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
                   {l.jenisDokumen && <p className="text-xs font-medium text-brand-700">{l.jenisDokumen}</p>}
                   <p className="text-xs text-slate-500">{TIPE_DIIZINKAN[l.tipe]} · {formatUkuran(l.ukuran)}{l.createdAt ? ` · ${tanggalID(l.createdAt.toDate())}` : ''}</p>
                 </div>
+                {onFotoUtama && l.tipe.startsWith('image/') && (fotoUtamaId === l.id
+                  ? <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800"><Star size={13} className="fill-amber-400 text-amber-500" /> Foto utama</span>
+                  : bolehUnggah && <Button size="sm" variant="ghost" onClick={() => onFotoUtama(l)} aria-label={`Jadikan ${l.nama} foto utama`} title="Jadikan foto utama"><Star size={15} /></Button>)}
                 <Button size="sm" variant="ghost" onClick={() => lihat(l)} aria-label={`Lihat ${l.nama}`}><Eye size={15} /></Button>
                 {bolehHapus && <Button size="sm" variant="ghost" onClick={() => hapus(l)} aria-label={`Hapus ${l.nama}`}><Trash2 size={15} /></Button>}
               </li>

@@ -253,7 +253,12 @@ service cloud.firestore {
         allow read: if isStaff() || isMember(s) || isAnalis(s);
         allow create: if (isStaff() || isMember(s)) && lewatTransaksi(s, id);
         allow update: if (isStaff() || isMember(s))
-          && (!berubah().hasAny(FIELD_TRANSAKSI()) || lewatTransaksi(s, id));
+          && (!berubah().hasAny(FIELD_TRANSAKSI()) || lewatTransaksi(s, id))
+          // foto utama: thumbnail kecil (data URL JPEG) + id lampiran
+          && (request.resource.data.get('foto', null) == null
+              || (request.resource.data.foto.keys().hasOnly(['lampiranId', 'thumb'])
+                  && request.resource.data.foto.thumb is string && request.resource.data.foto.thumb.size() <= 40000
+                  && request.resource.data.foto.thumb.matches('data:image/jpeg;base64,.*')));
         allow delete: if false; // aset tidak dihapus fisik; gunakan transaksi penghapusan
       }
 

@@ -611,3 +611,15 @@ describe('laporan wasdal periodik (R4c)', () => {
     await assertSucceeds(mhs1().doc('satker/s1/pemantauan/m1').get())
   })
 })
+
+describe('foto utama aset (R4c)', () => {
+  test('hanya thumbnail JPEG kecil + id lampiran', async () => {
+    const r = mhs1().doc('satker/s1/aset/a1')
+    await assertSucceeds(r.update({ foto: { lampiranId: 'l1', thumb: 'data:image/jpeg;base64,AAAA' } }))
+    await assertSucceeds(r.update({ foto: null }))
+    await assertFails(r.update({ foto: { lampiranId: 'l1', thumb: 'data:image/jpeg;base64,' + 'A'.repeat(40_000) } }))
+    await assertFails(r.update({ foto: { lampiranId: 'l1', thumb: 'https://contoh.test/a.jpg' } }))
+    await assertFails(r.update({ foto: { lampiranId: 'l1', thumb: 'data:image/jpeg;base64,AA', lain: 1 } }))
+    await assertFails(mhs2().doc('satker/s1/aset/a1').update({ foto: null }))
+  })
+})
