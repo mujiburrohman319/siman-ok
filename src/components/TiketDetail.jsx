@@ -4,7 +4,7 @@ import { CheckCircle2, Circle, Clock, FileDown, History, ListChecks, Scale, Stam
 import { useAuth } from '../lib/auth.jsx'
 import { useCollection, useDoc } from '../lib/hooks.js'
 import { ambilAset, jalankanAksiTiket, kerjakanTindakLanjut, ralatSK, setujuiTiketPengelolaan } from '../lib/db.js'
-import { AKSI_TIKET, PERAN_TIKET, STATUS_TIKET, aksiTersedia, lamaTiket, peranDi, tahapTiket } from '../lib/tiket.js'
+import { AKSI_TIKET, PERAN_TIKET, STATUS_TIKET, aksiTersedia, lamaTiket, peranDi, tahapTiket, tenggatTiket, TONE_TENGGAT } from '../lib/tiket.js'
 import {
   LABEL_STATUS_TL, PERIODISITAS, dokumenKurang, dokumenWajib, jadwalPembayaran, nilaiTagihan, pemutusUsulan, pilihanDokumen,
   ringkasTindakLanjut, statusJangkaWaktu, syaratAksi,
@@ -15,6 +15,14 @@ import { Alert, Badge, Button, Field, Input, Modal, Select, Table, Td, Textarea 
 import { useKonfirmasi, useToast } from './umpan.jsx'
 import Lampiran from './Lampiran.jsx'
 
+/** Penanda tenggat status (latihan): sisa/lewat dari batas jam per status di Referensi. */
+export function BadgeTenggat({ t, ringkas = false }) {
+  const { ref } = useAuth()
+  const g = tenggatTiket(t, ref)
+  if (!g) return null
+  if (ringkas && g.tingkat === 'aman') return null
+  return <span title={`Tenggat status ${t.status}: ${g.jam} jam`}><Badge tone={TONE_TENGGAT[g.tingkat]}>{g.label}</Badge></span>
+}
 export const BadgeStatusTiket = ({ s }) => <Badge tone={STATUS_TIKET[s]?.tone || 'slate'}>{s} {STATUS_TIKET[s]?.label || ''}</Badge>
 const waktuID = (ts) => (ts?.toDate ? ts.toDate().toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '…')
 const ms = (ts) => (ts?.toMillis ? ts.toMillis() : Date.now())
@@ -59,7 +67,7 @@ export default function TiketDetail({ satkerId, tiketId }) {
           </div>
         </div>
         <div className="text-right text-xs text-slate-500">
-          <p className="flex items-center justify-end gap-1"><Clock size={13} /> {st.akhir ? 'Selesai' : `Di status ini ${lamaTiket(ms(t.statusSejak))}`}</p>
+          <p className="flex items-center justify-end gap-1"><Clock size={13} /> {st.akhir ? 'Selesai' : `Di status ini ${lamaTiket(ms(t.statusSejak))}`} <BadgeTenggat t={t} /></p>
           <p className="mt-0.5">Umur tiket {lamaTiket(ms(t.createdAt), st.akhir ? ms(t.statusSejak) : Date.now())}</p>
         </div>
       </div>
@@ -371,7 +379,7 @@ function FormAksi({ t, aksi, satkerId, satker, analisKelas, pemutus, jalankan, s
           </div>
         </>
       )}
-      <Field label={aksi.kode === 'ralat' ? 'Alasan ralat (wajib, tercatat di log status)' : 'Catatan (wajib, tercatat di log status)'}><Textarea required value={catatan} onChange={(e) => setCatatan(e.target.value)} placeholder={aksi.kembali ? 'Apa yang perlu diperbaiki?' : 'Ringkasan pemeriksaan / pertimbangan'} /></Field>
+      <Field label={aksi.kode === 'ralat' ? 'Alasan ralat (wajib, tercatat di log status)' : 'Catatan (wajib, tercatat di log status)'}><Textarea required value={catatan} onChange={(e) => setCatatan(e.target.value)} placeholder={aksi.kode === 'tarik_disposisi' ? 'Alasan penarikan (mis. analis melewati tenggat)' : aksi.kembali ? 'Apa yang perlu diperbaiki?' : 'Ringkasan pemeriksaan / pertimbangan'} /></Field>
       <div className="flex gap-2">
         <Button type="submit" variant={aksi.bahaya ? 'danger' : 'primary'} disabled={proses || !catatan.trim() || (aksi.butuhAnalis && !analisId)}>{proses ? 'Memproses…' : aksi.label}</Button>
         <Button type="button" variant="ghost" onClick={selesai}>Batal</Button>

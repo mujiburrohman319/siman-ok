@@ -147,7 +147,7 @@ export function cekLangkahAktif(jenis, tl, kode) {
 export function syaratAksi(tiket, kodeAksi, lampiran = []) {
   const kurang = (tahap) => dokumenKurang(dokumenWajib(tiket.jenis, tahap), lampiran).map((d) => `Dokumen "${d}" belum diunggah`)
   if (kodeAksi === 'kirim' || kodeAksi === 'ajukan') return kurang('permohonan')
-  if (kodeAksi === 'selesai_analisis') return kurang('penetapan')
+  if (kodeAksi === 'selesai_analisis' || kodeAksi === 'ambil_alih') return kurang('penetapan')
   if (kodeAksi === 'lapor_tl' || kodeAksi === 'selesai') {
     const r = ringkasTindakLanjut(tiket.jenis, tiket.tindakLanjut)
     return r.langkah.filter((l) => !l.selesai).map((l) => `Langkah tindak lanjut "${l.label}" belum selesai`)

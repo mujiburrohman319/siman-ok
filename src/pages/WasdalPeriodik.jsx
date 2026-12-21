@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useCollection, useDoc } from '../lib/hooks.js'
 import { tanggalID } from '../lib/bmn.js'
-import {
+import { labelFormulir,
   BENTUK_PENERTIBAN, JENIS_KETIDAKSESUAIAN, JENIS_MANUAL, JENIS_PERIODE, LABEL_KETEPATAN, RENCANA_TL, STATUS_ADMINISTRASI,
   STATUS_LAPANGAN, STATUS_LAPORAN, STATUS_PENERTIBAN, barisLaporan, cekSelesaiPenertiban, isianLengkap, konsolidasi,
   TINGKAT_KONSOLIDASI, rekapKetidaksesuaian, snapshotKonsolidasi, syaratKirim, syaratKonsolidasi, tahapPeriode,
@@ -88,7 +88,7 @@ export function LaporanPeriodik() {
   }
   const ba = () => unduhPDF(`BA Wasdal ${satker?.kode} ${periode.nama} ${periode.tahun}`, {
     judul: 'Berita Acara Laporan Pengawasan dan Pengendalian BMN',
-    subjudul: [`${satker?.kode || ''} · ${satker?.nama || ''}`, `Periode ${periode.nama} ${periode.tahun} · Status ${STATUS_LAPORAN[laporan.status]?.label || laporan.status}${laporan.dikirimPada ? ` · dikirim ${waktuStr(laporan.dikirimPada)} (${laporan.tepatWaktu ? 'tepat waktu' : 'terlambat'})` : ''}`,
+    subjudul: [labelFormulir('laporan'), `${satker?.kode || ''} · ${satker?.nama || ''}`, `Periode ${periode.nama} ${periode.tahun} · Status ${STATUS_LAPORAN[laporan.status]?.label || laporan.status}${laporan.dikirimPada ? ` · dikirim ${waktuStr(laporan.dikirimPada)} (${laporan.tepatWaktu ? 'tepat waktu' : 'terlambat'})` : ''}`,
       baris.length ? `Jumlah aset tidak sesuai: ${baris.length}` : 'Satker bebas ketidaksesuaian pada periode ini.'],
     kolom: [{ label: 'No', tipe: 'angka' }, { label: 'Aset' }, { label: 'Ketidaksesuaian' }, { label: 'Status administrasi' }, { label: 'Status lapangan' }, { label: 'Rencana TL' }],
     baris: baris.map((b, i) => [i + 1, asetMap[b.asetId] ? labelAset(asetMap[b.asetId]) : b.asetId, b.jenis.map((j) => JENIS_KETIDAKSESUAIAN[j] || j).join('; '),
@@ -97,7 +97,7 @@ export function LaporanPeriodik() {
 
   return (
     <div className="space-y-5">
-      <Card icon={CalendarClock} title="Laporan wasdal periodik" desc="Ketidaksesuaian otomatis (kuning) dibentuk saat generate; aset manual hanya dapat ditambah sebelum tanggal generate.">
+      <Card icon={CalendarClock} title="Laporan wasdal periodik" desc="Formulir PL-1 (latihan). Ketidaksesuaian otomatis (kuning) dibentuk saat generate; aset manual hanya dapat ditambah sebelum tanggal generate.">
         <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
           <Field label="Periode"><PilihPeriode daftar={periodeList} value={pid} onChange={setPid} /></Field>
           {tahap && <div className="flex flex-wrap gap-2"><Badge tone={LABEL_TAHAP[tahap][1]}>{LABEL_TAHAP[tahap][0]}</Badge>{laporan && <Badge tone={STATUS_LAPORAN[laporan.status]?.tone}>{STATUS_LAPORAN[laporan.status]?.label}</Badge>}</div>}
@@ -210,7 +210,7 @@ export function Penertiban() {
 
   return (
     <Card icon={ClipboardCheck} title={`Penertiban BMN satker (${daftar.length})`} desc="Dibentuk otomatis dari laporan wasdal dan pemantauan. Selesai bila bentuk & surat penertiban tercatat dan temuan hilang dari Pemantauan oleh Sistem."
-      actions={<TombolEkspor nama="Penertiban BMN" laporan={() => ({ judul: 'Daftar Penertiban BMN', kolom: [{ label: 'Nomor' }, { label: 'Aset' }, { label: 'Temuan' }, { label: 'Bentuk' }, { label: 'Surat' }, { label: 'Status' }],
+      actions={<TombolEkspor nama="Penertiban BMN" laporan={() => ({ judul: 'Daftar Penertiban BMN', subjudul: [labelFormulir('penertiban')], kolom: [{ label: 'Nomor' }, { label: 'Aset' }, { label: 'Temuan' }, { label: 'Bentuk' }, { label: 'Surat' }, { label: 'Status' }],
         baris: urut.map((p) => [p.nomor, asetMap[p.asetId] ? labelAset(asetMap[p.asetId]) : p.asetId, p.jenisTemuan.map((j) => JENIS_KETIDAKSESUAIAN[j] || j).join('; '), BENTUK_PENERTIBAN[p.bentuk] || '-', p.surat?.nomor || '-', STATUS_PENERTIBAN[p.status][0]]) })} />}>
       <Table head={['Nomor', 'Aset', 'Temuan', 'Bentuk / surat', 'Status', '']} empty={daftar.length ? null : 'Belum ada penertiban. Penertiban dibentuk saat laporan wasdal dikirim.'}>
         {urut.map((p) => (
@@ -275,7 +275,7 @@ export function Pemantauan() {
     try { const r = await selesaikanPemantauan({ satker, pemantauan: pm, baNomor: ba, aktor: aktorDari(user, profil) }); toast.sukses(`Pemantauan selesai · ${r.penertiban} penertiban baru`) } catch (e) { toast.galat(e.message) }
   }
   const unduhBA = (pm) => unduhPDF(`BA Pemantauan ${pm.nomor}`, {
-    judul: 'Berita Acara Pemantauan BMN', subjudul: [`${satker?.kode || ''} · ${satker?.nama || ''}`, `${pm.nomor} · ${pm.judul} · ${tanggalID(pm.tanggal)}`, `Tim: ${(pm.tim || []).join(', ')}${pm.baNomor ? ` · BA ${pm.baNomor}` : ''}`],
+    judul: 'Berita Acara Pemantauan BMN', subjudul: [labelFormulir('pemantauan'), `${satker?.kode || ''} · ${satker?.nama || ''}`, `${pm.nomor} · ${pm.judul} · ${tanggalID(pm.tanggal)}`, `Tim: ${(pm.tim || []).join(', ')}${pm.baNomor ? ` · BA ${pm.baNomor}` : ''}`],
     kolom: [{ label: 'No', tipe: 'angka' }, { label: 'Aset' }, { label: 'Temuan' }, { label: 'Uraian' }],
     baris: Object.entries(pm.temuan || {}).map(([id, t], i) => [i + 1, asetMap[id] ? labelAset(asetMap[id]) : id, JENIS_KETIDAKSESUAIAN[t.jenis] || t.jenis, t.uraian || '']),
   }, ['Ketua Tim Pemantauan', 'Kuasa Pengguna Barang'])
@@ -372,7 +372,7 @@ export function Konsolidasi() {
   }
   const ekspor = () => ({
     judul: 'Konsolidasi Laporan Wasdal Pengguna Barang', sheet: 'Konsolidasi',
-    subjudul: [`${kelasList.find((x) => x.id === kelasId)?.nama || ''} · ${periode.nama} ${periode.tahun}`, `Terkirim ${k.sudahKirim}/${k.baris.length} · tepat waktu ${k.tepat} · terlambat ${k.terlambat}`],
+    subjudul: [labelFormulir('pengguna_barang'), `${kelasList.find((x) => x.id === kelasId)?.nama || ''} · ${periode.nama} ${periode.tahun}`, `Terkirim ${k.sudahKirim}/${k.baris.length} · tepat waktu ${k.tepat} · terlambat ${k.terlambat}`],
     kolom: [{ label: 'Satker' }, { label: 'Status' }, { label: 'Ketepatan' }, { label: 'Dikirim' }, { label: 'Aset tidak sesuai', tipe: 'angka' }, { label: 'Sudah dikoreksi', tipe: 'angka' }],
     baris: [...k.baris.map((b) => [`${b.satker.kode} · ${b.satker.nama}`, STATUS_LAPORAN[b.status]?.label || 'Belum dibuat', LABEL_KETEPATAN[b.ketepatan][0], waktuStr(b.laporan?.dikirimPada), b.jumlahAset, b.sudahDikoreksi]),
       [], ['Rekap gabungan per jenis'], ...k.gabung.map((g) => [g.label, '', '', '', g.jumlah, g.sudah])],
@@ -470,7 +470,7 @@ function KonsolidasiBerjenjang({ kelasId, kelasNama, periode, k }) {
   const urut = [...ada.eselon1, ...['pengguna_barang', 'kanwil', 'direktorat'].map((t) => ada[t]).filter(Boolean)]
   return (
     <Card icon={Layers} title="Konsolidasi berjenjang" desc="Eselon I (verifikator yang ditugaskan) → Pengguna Barang (K/L) → Kantor Wilayah → Direktorat. Tiap jenjang mengirim snapshot rekap; jenjang berikutnya baru dapat mengirim setelah jenjang sebelumnya."
-      actions={urut.length > 0 && <TombolEkspor nama={`Konsolidasi berjenjang ${periode.nama} ${periode.tahun}`} laporan={() => eksporJenjang('Konsolidasi Wasdal Berjenjang', [`${kelasNama} · ${periode.nama} ${periode.tahun}`], urut)} tandaTangan={['Pengguna Barang', 'Pengelola Barang']} />}>
+      actions={urut.length > 0 && <TombolEkspor nama={`Konsolidasi berjenjang ${periode.nama} ${periode.tahun}`} laporan={() => eksporJenjang('Konsolidasi Wasdal Berjenjang', [labelFormulir('berjenjang'), `${kelasNama} · ${periode.nama} ${periode.tahun}`], urut)} tandaTangan={['Pengguna Barang', 'Pengelola Barang']} />}>
       <ol className="space-y-3">
         <li className="rounded-xl border border-slate-200 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium">1. Eselon I <span className="text-xs font-normal text-slate-500">· sisi Pengguna Barang</span></p><Badge tone={ada.eselon1.length ? 'teal' : 'slate'}>{ada.eselon1.length} dokumen</Badge></div>
@@ -483,7 +483,7 @@ function KonsolidasiBerjenjang({ kelasId, kelasNama, periode, k }) {
           return (
             <li key={t.id} className="rounded-xl border border-slate-200 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-medium">{i + 2}. {t.label} <span className="text-xs font-normal text-slate-500">· sisi {t.sisi}</span></p>
+                <p className="font-medium">{i + 2}. {t.label} <span className="text-xs font-normal text-slate-500">· sisi {t.sisi} · Formulir {t.formulir} (latihan)</span></p>
                 <Badge tone={d ? 'teal' : 'slate'}>{d ? 'Dikirim' : 'Belum'}</Badge>
               </div>
               {d ? <div className="mt-2"><RingkasKonsolidasi d={d} /></div> : (
@@ -549,7 +549,7 @@ export function KonsolidasiEselon1() {
       </Card>
       {k && (
         <Card title="Laporan satker binaan" actions={<TombolEkspor nama={`Konsolidasi Eselon I ${periode.nama} ${periode.tahun}`} tandaTangan={['Eselon I']} laporan={() => ({
-          judul: 'Konsolidasi Laporan Wasdal Eselon I', sheet: 'Eselon I', subjudul: [`${periode.nama} ${periode.tahun}`, `Terkirim ${k.sudahKirim}/${k.baris.length} · tepat ${k.tepat} · terlambat ${k.terlambat}`],
+          judul: 'Konsolidasi Laporan Wasdal Eselon I', sheet: 'Eselon I', subjudul: [labelFormulir('eselon1'), `${periode.nama} ${periode.tahun}`, `Terkirim ${k.sudahKirim}/${k.baris.length} · tepat ${k.tepat} · terlambat ${k.terlambat}`],
           kolom: [{ label: 'Satker' }, { label: 'Status' }, { label: 'Ketepatan' }, { label: 'Aset tidak sesuai', tipe: 'angka' }, { label: 'Sudah dikoreksi', tipe: 'angka' }],
           baris: [...k.baris.map((b) => [`${b.satker.kode} · ${b.satker.nama}`, STATUS_LAPORAN[b.status]?.label || 'Belum dibuat', LABEL_KETEPATAN[b.ketepatan][0], b.jumlahAset, b.sudahDikoreksi]), [], ['Rekap gabungan per jenis'], ...k.gabung.map((g) => [g.label, '', '', g.jumlah, g.sudah])],
         })} />}>

@@ -38,6 +38,7 @@ test('syarat aksi: permohonan, analisis, dan tindak lanjut', () => {
   assert.equal(syaratAksi(t, 'kirim', []).length, 3)
   assert.deepEqual(syaratAksi(t, 'kirim', ['Surat Permohonan', 'Berita Acara Penelitian', 'Foto Barang'].map((jenisDokumen) => ({ jenisDokumen }))), [])
   assert.deepEqual(syaratAksi(t, 'selesai_analisis', []), ['Dokumen "Nota Analisis" belum diunggah'])
+  assert.deepEqual(syaratAksi(t, 'ambil_alih', []), ['Dokumen "Nota Analisis" belum diunggah'])
   assert.equal(syaratAksi(t, 'lapor_tl').length, 2)
   assert.deepEqual(syaratAksi({ ...t, tindakLanjut: { ba: { selesai: true }, bukukan: { selesai: true } } }, 'lapor_tl'), [])
   assert.deepEqual(syaratAksi(t, 'disposisi'), [])

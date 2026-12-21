@@ -572,6 +572,34 @@ describe('tiket usulan pengelolaan: permohonan → penetapan (SK) → tindak lan
     assert.equal(lama.jangkaWaktu.selesai, '2027-03-01')
     assert.equal((await getDoc(doc(db, 'satker', s1.id, 'aset', laptop.id))).data().statusPenggunaan, 'dimanfaatkan')
   })
+
+  test('koordinator menarik tiket dari analis yang lewat tenggat (analis kehilangan akses), lalu mengambil alih', async () => {
+    await masuk('mhs1')
+    const aset = (await ambil('satker', s1.id, 'aset')).find((a) => a.status === 'aktif' && a.kodeBarang.startsWith('3.'))
+    const op = { uid: uid.mhs1, nama: 'Mahasiswa Satu' }
+    const aktorMhs = { ...op, peran: ['operator', 'kpb'] }
+    const { id } = await lib.buatTiket({ satker: satDoc, modul: 'pengelolaan', jenis: 'sewa', judul: 'Sewa (uji tarik)', asetIds: [aset.id], data: { mitra: 'CV Uji', durasiBulan: 6, nilaiSewa: 1_000_000, nilaiPerolehan: aset.nilai }, aktor: op, tahun: 2027 })
+    for (const j of ['Surat Permohonan', 'Surat Pernyataan Calon Penyewa', 'Perhitungan Nilai Sewa']) await pdf(s1.id, id, j, uid.mhs1)
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(id), kodeAksi: 'kirim', aktor: aktorMhs, opsi: { catatan: 'a' } })
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(id), kodeAksi: 'ajukan', aktor: aktorMhs, opsi: { catatan: 'b' } })
+    await masuk('dosen')
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(id), kodeAksi: 'disposisi', aktor: koor(), opsi: { catatan: 'c', analisUid: uid.mhs2, analisNama: 'Mahasiswa Dua' } })
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(id), kodeAksi: 'tarik_disposisi', aktor: koor(), opsi: { catatan: 'Analis melewati tenggat' } })
+    let t = await baca(id)
+    assert.equal(t.status, '2.1'); assert.equal(t.analisUid, ''); assert.equal(t.posisi, 'koordinator')
+    await masuk('mhs2')
+    const antrean = await getDocs(query(collectionGroup(db, 'tiket'), where('analisUid', '==', uid.mhs2)))
+    assert.ok(!antrean.docs.some((d) => d.id === id), 'tiket hilang dari antrean analis lama')
+    await pdf(s1.id, id, 'Nota Analisis', uid.mhs2)
+    await assert.rejects(lib.jalankanAksiTiket({ satkerId: s1.id, tiket: { ...t, status: '2.2', analisUid: uid.mhs2 }, kodeAksi: 'selesai_analisis', aktor: { uid: uid.mhs2, nama: 'M2', peran: ['analis'] }, opsi: { catatan: 'terlambat' } }))
+    await masuk('dosen')
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(id), kodeAksi: 'disposisi', aktor: koor(), opsi: { catatan: 'Disposisi ulang', analisUid: uid.mhs2, analisNama: 'Mahasiswa Dua' } })
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(id), kodeAksi: 'ambil_alih', aktor: koor(), opsi: { catatan: 'Dianalisis koordinator' } })
+    t = await baca(id)
+    assert.equal(t.status, '2.3'); assert.equal(t.posisi, 'koordinator')
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: t, kodeAksi: 'tolak', aktor: koor(), opsi: { catatan: 'Tidak layak' } })
+    assert.equal((await baca(id)).status, '9.2')
+  })
 })
 
 describe('laporan wasdal periodik → konsolidasi → penertiban (R4c)', () => {

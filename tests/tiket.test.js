@@ -80,3 +80,29 @@ test('nomor dan lama tiket', () => {
   assert.equal(lamaTiket(t0, t0 + (3 * 60 + 5) * 60000), '3 jam 5 menit')
   assert.equal(lamaTiket(t0, t0 + (2 * 1440 + 5 * 60) * 60000), '2 hari 5 jam')
 })
+
+test('tenggat per status: aman → dekat → lewat; dapat diubah lewat referensi; tiket final tanpa tenggat', async () => {
+  const { tenggatTiket, TENGGAT_DEFAULT } = await import('../src/lib/tiket.js')
+  const J = 36e5, t0 = Date.UTC(2026, 0, 1)
+  const t = { status: '2.2', statusSejak: { toMillis: () => t0 } }
+  assert.equal(TENGGAT_DEFAULT['2.2'], 48)
+  assert.equal(tenggatTiket(t, null, t0 + 10 * J).tingkat, 'aman')
+  assert.equal(tenggatTiket(t, null, t0 + 40 * J).tingkat, 'dekat')
+  const g = tenggatTiket(t, null, t0 + 50 * J)
+  assert.equal(g.tingkat, 'lewat'); assert.equal(g.batasMs, t0 + 48 * J); assert.match(g.label, /^lewat/)
+  assert.equal(tenggatTiket(t, { tenggatStatus: { '2.2': 72 } }, t0 + 50 * J).tingkat, 'aman')
+  assert.equal(tenggatTiket({ status: '9.1', statusSejak: t0 }, null, t0), null)
+  assert.equal(tenggatTiket({ status: '2.2' }, null, t0), null)
+})
+
+test('koordinator menarik tiket dari analis (melepas analis) atau mengambil alih analisis', async () => {
+  const { terapkanAksi } = await import('../src/lib/tiket.js')
+  const t = { status: '2.2', analisUid: 'an', analisNama: 'Analis' }
+  const ko = { uid: 'dosen', nama: 'Dosen', peran: ['koordinator'] }
+  assert.deepEqual(aksiTersedia(t, ['koordinator'], 'dosen').map((a) => a.kode).sort(), ['ambil_alih', 'tarik_disposisi'])
+  const tarik = terapkanAksi(t, 'tarik_disposisi', ko, { catatan: 'Analis melewati tenggat' })
+  assert.equal(tarik.patch.status, '2.1'); assert.equal(tarik.patch.analisUid, ''); assert.equal(tarik.patch.posisi, 'koordinator')
+  const ambil = terapkanAksi(t, 'ambil_alih', ko, { catatan: 'Dianalisis koordinator' })
+  assert.equal(ambil.patch.status, '2.3'); assert.equal(ambil.patch.analisUid, undefined)
+  assert.throws(() => terapkanAksi(t, 'tarik_disposisi', { uid: 'an', nama: 'A', peran: ['analis'] }, { catatan: 'x' }))
+})

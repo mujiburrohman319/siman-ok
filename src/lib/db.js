@@ -456,7 +456,7 @@ export async function lampiranTiket(satkerId, tiketId) {
 export async function jalankanAksiTiket({ satkerId, tiket, kodeAksi, aktor, opsi = {}, keputusan = null, patchTambahan = null, tambahan = null }) {
   const h = terapkanAksi(tiket, kodeAksi, aktor, opsi)
   if (tiket.modul === 'pengelolaan') {
-    const perluDok = ['kirim', 'ajukan', 'selesai_analisis'].includes(kodeAksi)
+    const perluDok = ['kirim', 'ajukan', 'selesai_analisis', 'ambil_alih'].includes(kodeAksi)
     const kurang = syaratAksi(tiket, kodeAksi, perluDok ? await lampiranTiket(satkerId, tiket.id) : [])
     if (kurang.length) throw new TiketError(kurang.join('; '))
   }
