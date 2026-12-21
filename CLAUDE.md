@@ -53,6 +53,9 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/idle.js` | BMN idle: status & aksi (identifikasi → klarifikasi KPKNL → jawaban satker → penetapan/tidak idle → penyerahan), nomor `IDL-`, kandidat. `TRANSISI_IDLE()` di rules wajib sama (dijaga `tests/r5a.test.js`). |
 | `src/lib/evaluasi.js` | Evaluasi kinerja BMN: indikator teknis, utilisasi, finansial (komersial) / ekonomi (non komersial), scorecard berbobot, kategori + rekomendasi, syarat laporan & selesai. |
 | `src/lib/asuransi.js` | Asuransi BMN: objek (gedung/AAB), profil risiko, harga pertanggungan, premi latihan, sinkron RKBMN pemeliharaan. |
+| `src/lib/perencanaan.js` | Perencanaan lanjutan: jenis RKBMN + RP3BMN (penggunaan, pemanfaatan, pemindahtanganan, penghapusan) dan syarat objeknya, alur berjenjang (`AKSI_RKBMN`; `TRANSISI_RKBMN()` di rules wajib sama, dijaga `tests/perencanaan.test.js`), penelitian KPKNL, rekap kolektif, baris Hasil Penelaahan, SBSK eksisting, cek usulan terhadap RP3BMN. |
+| `src/lib/cetakHP.js` | Cetak Hasil Penelaahan (PDF) per satker atau kolektif. |
+| `src/components/RKBMNBerjenjang.jsx` | Tahapan, jejak verifikasi, panel verifikasi Eselon I/Pengguna Barang, kertas kerja penelitian analis, antrean verifikator di Tugas Saya. |
 | `src/pages/Optimalisasi.jsx` | Menu Idle, Evaluasi & Asuransi (tiga tab). |
 | `src/lib/tugas.js` | `useTugasSaya()`: tiket yang menunggu tindakan pengguna (satker sendiri, analis, koordinator). |
 | `src/lib/db.js` | Penulisan Firestore. `catatTransaksi()`/`catatMutasiPersediaan()` memakai `runTransaction` agar data induk dan bukunya selalu konsisten. |
@@ -72,9 +75,11 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 ```
 users/{uid}            nama, nim, email, role: kpb|pengelola|admin, kelasId, satkerId, emailTerverifikasi
 kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
-  penugasan/{uid}      peran ['analis_kpknl'], satkerTugas[satkerId], nama   (diatur dosen di menu Pengguna)
+  penugasan/{uid}      peran ['analis_kpknl'], satkerTugas[satkerId], eselon1[satkerId], penggunaBarang[satkerId], nama
+                       (diatur dosen di menu Pengguna; eselon1/penggunaBarang = verifikator RKBMN berjenjang)
   periodeWasdal/{id}   nama, jenis, tahun, tglGenerate, batasKirim (ISO) + generateAt/batasAt (Timestamp WIB; dipakai rules)
-referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[], tahunAnggaran, kewenangan[]|null
+referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[{id,jenis,dasar,standar,satuan,kodeAwalan,ukur}],
+                       tahunAnggaran, kewenangan[]|null
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
 skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
   kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}
@@ -105,8 +110,12 @@ satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids
                        simpulan, skor, kategori, status draft→laporan→selesai (dosen/analis), monitoring[{triwulan,realisasi}] (satker)
   asuransi/{tahun}     baris[{asetId,faktor{},taksiran}], status draft→diajukan→disetujui|dikembalikan, telaah (dosen)
   transaksi/{id}       jenis, tanggal, asetId, efek[{akun,nilai}], dokumen{jenis,nomor}, dibuatOleh
-  rkbmn/{tahun-jenis}  status draft→reviu_apip→diajukan→disetujui|dikembalikan, baris[], reviuApip, telaah, tandaTangan[],
+  rkbmn/{tahun-jenis}  jenis pengadaan|pemeliharaan|penggunaan|pemanfaatan|pemindahtanganan|penghapusan (empat terakhir = RP3BMN,
+                       baris aset {asetId,label,bentuk,uraian,biaya}); status draft→reviu_apip→verif_es1→verif_pb→diajukan→disetujui
+                       | dikembalikan; baris[], reviuApip, verifikasi{es1,pb:{hasil,catatan,oleh,tanggal}}, penelitian{centang,
+                       rekomendasi{barisKey},simpulan,oleh} (analis), telaah, tandaTangan[],
                        perubahan{status draft|diajukan|disetujui|ditolak, alasan, baris[], telaah}, revisi, riwayatRevisi[]
+  sbskEksisting/{tahun} dasar{sbskId: jumlah}, hasil[], digenerate
   usulan/{id}          jenis, asetIds[], status diajukan|disetujui|ditolak, nomorSK
   inventarisasi/{id}   jenis sensus|opname_kdp, hasil{asetId:{ditemukan,kondisi}}, status
   pnbp/{id}            sumber, nilai, nomorSK, kodeBilling, ntpn, tiketId
@@ -132,7 +141,8 @@ dengan field `kelasId` agar aturan keamanan dan query lebih sederhana.
    uji `LBKP ... sama dengan saldo dari aset` menjaga konsistensinya. Jenis transaksi baru wajib menambah uji.
 3. Koreksi = transaksi baru. Jangan pernah menambah update/delete pada `transaksi`.
 4. Dokumen RKBMN baru selalu dibuat dengan status `draft` (diwajibkan rules). KPB hanya mengisi field penyusun;
-   CHR APIP, telaah, dan tanda tangan diisi pihak masing-masing. Perubahan hasil penelaahan hanya lewat field `perubahan`.
+   CHR APIP, verifikasi Eselon I/Pengguna Barang (lewat `aksiRKBMN()`), penelitian analis, telaah, dan tanda tangan diisi
+   pihak masing-masing. Transisi berjenjang baru → ubah `AKSI_RKBMN` **dan** `TRANSISI_RKBMN()` di rules. Perubahan hasil penelaahan hanya lewat field `perubahan`.
 5. Saldo persediaan hanya berubah lewat `catatMutasiPersediaan()` (pasangan `mutasiTerakhir`, pola sama dengan `trxTerakhir`).
 6. Kunci jawaban skenario hanya di `skenario/{id}/kunci/*`; jangan pernah menaruh kunci di dokumen skenario.
 7. Lampiran disimpan di Firestore (bukan Cloud Storage: Storage proyek baru butuh paket Blaze dan rules-nya tidak dapat
@@ -182,8 +192,11 @@ Selesai (R1 + sebagian R2):
   langkah skenario bertipe tiket.
 - R5a: BMN idle (identifikasi, surat klarifikasi, jawaban, penetapan, penyerahan ke Pengelola → pembukuan), evaluasi kinerja
   (tim, kertas kerja, scorecard, laporan, monitoring triwulan), asuransi BMN (profil risiko, harga pertanggungan, premi, sinkron RKBMN).
-  Berikutnya: R5b perencanaan lanjutan (RKBMN berjenjang, SBSK eksisting, RP3BMN), R5c inventarisasi payung, dashboard per fungsi,
-  konsolidasi wasdal berjenjang.
+- R5b: RKBMN berjenjang (APIP → Eselon I → Pengguna Barang → penelitian analis KPKNL → penelaahan Pengelola), verifikator
+  mahasiswa via penugasan, RP3BMN (penggunaan, pemanfaatan, pemindahtanganan, penghapusan) + syarat objek, SBSK eksisting
+  (generate dari Daftar Barang, isi baris pengadaan dari kekurangan), penelaahan kolektif, cetak Hasil Penelaahan (per satker/kolektif),
+  peringatan usulan pengelolaan yang belum tercantum di RP3BMN.
+  Berikutnya: R5c inventarisasi payung, dashboard per fungsi, konsolidasi wasdal berjenjang.
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
@@ -207,4 +220,6 @@ Backlog (urutan disarankan):
 - Laporan wasdal: baris otomatis = temuan Pemantauan oleh Sistem tingkat aset saat generate (tidak ikut berubah sesudahnya);
   ketepatan dinilai terhadap batas kirim 23.59 WIB. Penertiban jenis manual selesai cukup dengan surat.
 - Angka SBSK dan kodefikasi adalah contoh; dosen menyesuaikan.
+- Eselon I dan Pengguna Barang diperankan mahasiswa yang ditugaskan atau dosen; pemetaan SBSK → kode barang dan daftar periksa
+  penelitian bersifat latihan. RP3BMN tidak memblokir usulan pengelolaan, hanya memberi peringatan.
 - Tarif premi asuransi, bobot scorecard evaluasi (40/30/30) dan ambang kategori kinerja bersifat latihan (`asuransi.js`, `evaluasi.js`).

@@ -145,7 +145,16 @@ describe('alur SIMANTAP end-to-end', () => {
     await ditolak(lib.simpanRKBMN(s1.id, id, { status: 'diajukan' }))
 
     await masuk('apip1')
-    await lib.simpanRKBMN(s1.id, id, { status: 'diajukan', reviuApip: { oleh: uid.apip1, catatan: 'Sesuai' } })
+    await ditolak(lib.simpanRKBMN(s1.id, id, { status: 'diajukan', reviuApip: { oleh: uid.apip1, catatan: 'Sesuai' } }))
+    let dok = { id, ...(await getDoc(doc(db, 'satker', s1.id, 'rkbmn', id))).data() }
+    await lib.aksiRKBMN({ satkerId: s1.id, dok, kode: 'apip_lolos', catatan: 'Sesuai', nama: 'APIP' })
+
+    // Eselon I & Pengguna Barang diperankan dosen (tanpa penugasan mahasiswa)
+    await masuk('dosen')
+    dok = { id, ...(await getDoc(doc(db, 'satker', s1.id, 'rkbmn', id))).data() }
+    await lib.aksiRKBMN({ satkerId: s1.id, dok, kode: 'es1_lolos', nama: 'Dosen' })
+    dok = { id, ...(await getDoc(doc(db, 'satker', s1.id, 'rkbmn', id))).data() }
+    await lib.aksiRKBMN({ satkerId: s1.id, dok, kode: 'pb_lolos', nama: 'Dosen' })
 
     await masuk('dosen')
     const antre = await getDocs(query(collectionGroup(db, 'rkbmn'), where('status', '==', 'diajukan')))

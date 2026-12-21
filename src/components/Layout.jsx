@@ -11,6 +11,7 @@ import { useCollection } from '../lib/hooks.js'
 import { Loading } from './ui.jsx'
 import BannerVerifikasi from './BannerVerifikasi.jsx'
 import { useTugasSaya } from '../lib/tugas.js'
+import { useAntreanRKBMN } from './RKBMNBerjenjang.jsx'
 
 const MENU = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -53,7 +54,9 @@ export function Logo({ besar }) {
 
 export default function Layout() {
   const lokasi = useLocation()
-  const tugas = useTugasSaya()
+  const tiketSaya = useTugasSaya()
+  const rkbmnSaya = useAntreanRKBMN()
+  const tugas = { length: tiketSaya.length + rkbmnSaya.length }
   const { profil, isStaff, keluar } = useAuth()
   const { satker, satkerId, setPilihan } = useSatker()
   const [buka, setBuka] = useState(false)

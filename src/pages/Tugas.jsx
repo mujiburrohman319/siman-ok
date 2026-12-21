@@ -4,6 +4,7 @@ import { useTugasSaya } from '../lib/tugas.js'
 import { PERAN_TIKET, STATUS_TIKET, lamaTiket } from '../lib/tiket.js'
 import TiketDetail, { BadgeStatusTiket } from '../components/TiketDetail.jsx'
 import { Badge, Button, Card, Kosong, Modal, PageHeader, Table, Td } from '../components/ui.jsx'
+import { AntreanRKBMN } from '../components/RKBMNBerjenjang.jsx'
 
 export default function Tugas() {
   const tugas = useTugasSaya()
@@ -12,6 +13,7 @@ export default function Tugas() {
   return (
     <>
       <PageHeader title="Tugas Saya" desc="Tiket yang sedang menunggu tindakan Anda, diurutkan dari yang paling lama menunggu. Setiap tindakan wajib disertai catatan dan tercatat di log status." />
+      <div className="mb-5"><AntreanRKBMN /></div>
       <Card icon={Inbox} title={`${tugas.length} tiket menunggu`}>
         {!tugas.length ? <Kosong icon={Inbox}>Tidak ada tiket yang menunggu tindakan Anda.</Kosong> : (
           <Table head={['Nomor', 'Usulan', 'Status', 'Peran Anda', 'Menunggu', '']}>

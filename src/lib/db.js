@@ -19,6 +19,7 @@ import {
 } from './wasdalPeriodik.js'
 import { ringkasTiket, skorProses } from './penilaianProses.js'
 import { IdleError, nomorIdle, terapkanAksiIdle } from './idle.js'
+import { terapkanAksiRKBMN } from './perencanaan.js'
 
 const col = (...p) => collection(db, ...p)
 
@@ -145,6 +146,22 @@ export async function putusPerubahanRKBMN({ satkerId, dok, setuju, baris, catata
     : { perubahan: { ...p, status: 'ditolak', telaah } }
   patch.riwayat = [...(dok.riwayat || []), { status: setuju ? 'perubahan_disetujui' : 'perubahan_ditolak', oleh, waktu, catatan: catatan || '' }]
   await updateDoc(doc(db, 'satker', satkerId, 'rkbmn', dok.id), { ...patch, updatedAt: serverTimestamp() })
+}
+
+/** Verifikasi berjenjang (APIP, Eselon I, Pengguna Barang): status + jejak verifikasi + riwayat (lihat perencanaan.js). */
+export async function aksiRKBMN({ satkerId, dok, kode, catatan = '', nama = '' }) {
+  const patch = terapkanAksiRKBMN(dok, kode, { catatan, nama })
+  await updateDoc(doc(db, 'satker', satkerId, 'rkbmn', dok.id), { ...patch, updatedAt: serverTimestamp() })
+}
+
+/** Analis KPKNL menyimpan kertas kerja penelitian (daftar periksa + rekomendasi per baris). */
+export async function simpanPenelitianRKBMN(satkerId, id, penelitian) {
+  await updateDoc(doc(db, 'satker', satkerId, 'rkbmn', id), { penelitian, updatedAt: serverTimestamp() })
+}
+
+/** Satker menyimpan jumlah dasar SBSK & hasil generate SBSK eksisting untuk satu tahun. */
+export async function simpanSbskEksisting(satkerId, tahun, data) {
+  await setDoc(doc(db, 'satker', satkerId, 'sbskEksisting', String(tahun)), { ...data, updatedAt: serverTimestamp() }, { merge: true })
 }
 
 // ---------------------------------------------------------------- Usulan
@@ -578,11 +595,14 @@ export async function aturKpb(satkerId, kpbUids) {
   await updateDoc(doc(db, 'satker', satkerId), { kpbUids })
 }
 
-/** Dosen menugaskan mahasiswa sebagai Analis KPKNL untuk satker tertentu (satkerTugas kosong = cabut). */
-export async function simpanPenugasan(kelasId, uid, { nama, satkerTugas }) {
+/**
+ * Dosen menugaskan mahasiswa untuk satker lain: Analis KPKNL (satkerTugas), verifikator RKBMN Eselon I (eselon1)
+ * dan Pengguna Barang (penggunaBarang). Semua kosong = penugasan dicabut.
+ */
+export async function simpanPenugasan(kelasId, uid, { nama, satkerTugas = [], eselon1 = [], penggunaBarang = [] }) {
   const r = doc(db, 'kelas', kelasId, 'penugasan', uid)
-  if (!satkerTugas.length) await deleteDoc(r)
-  else await setDoc(r, { nama: nama || '', peran: ['analis_kpknl'], satkerTugas, updatedAt: serverTimestamp() })
+  if (!satkerTugas.length && !eselon1.length && !penggunaBarang.length) await deleteDoc(r)
+  else await setDoc(r, { nama: nama || '', peran: satkerTugas.length ? ['analis_kpknl'] : [], satkerTugas, eselon1, penggunaBarang, updatedAt: serverTimestamp() })
 }
 
 // ---------------------------------------------------------------- Laporan Wasdal periodik (R4c)
