@@ -10,7 +10,7 @@ import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Ta
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
 import { useTugasSaya } from '../lib/tugas.js'
 import { STATUS_TIKET, lamaTiket } from '../lib/tiket.js'
-import TiketDetail, { BadgeStatusTiket } from '../components/TiketDetail.jsx'
+import TiketDetail, { BadgeStatusTiket, BadgeTenggat } from '../components/TiketDetail.jsx'
 import { BadgeStatusRKBMN, JejakVerifikasi, PanelPenelitian, PanelVerifikasi, RingkasBaris, TahapanRKBMN } from '../components/RKBMNBerjenjang.jsx'
 import { JENIS_RKBMN, rekapKolektif, terapkanRekomendasi } from '../lib/perencanaan.js'
 import { unduhHasilPenelaahan } from '../lib/cetakHP.js'
@@ -90,7 +90,7 @@ export default function Telaah() {
                 <Td className="whitespace-nowrap font-mono text-xs">{t.nomor}</Td>
                 <Td>{t.judul}</Td>
                 <Td><BadgeStatusTiket s={t.status} /></Td>
-                <Td className="whitespace-nowrap text-xs">{t.statusSejak ? lamaTiket(t.statusSejak.toMillis()) : '…'}</Td>
+                <Td className="whitespace-nowrap text-xs">{t.statusSejak ? lamaTiket(t.statusSejak.toMillis()) : '…'} <BadgeTenggat t={t} ringkas /></Td>
                 <Td><Button variant="secondary" onClick={() => setBukaTiket(t)}>{t.status === '2.1' ? 'Disposisi' : 'Putuskan'}</Button></Td>
               </tr>
             ))}

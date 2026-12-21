@@ -7,6 +7,7 @@ import { KODE_BARANG, daftarKode } from '../data/kodeBarang.js'
 import { keCSV, parseKodefikasi } from '../lib/kodefikasi.js'
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
 import { JENIS_USULAN, REFERENSI_DEFAULT, rupiah } from '../lib/bmn.js'
+import { STATUS_TIKET, TENGGAT_DEFAULT } from '../lib/tiket.js'
 import { KEWENANGAN_DEFAULT, PEMUTUS, validasiMatriks } from '../lib/pengelolaan.js'
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Paging, Select, Table, Td, usePaging } from '../components/ui.jsx'
 
@@ -21,7 +22,7 @@ export default function Referensi() {
   async function simpan() {
     const galat = f.kewenangan ? validasiMatriks(f.kewenangan) : []
     if (galat.length) return setPesan(`Matriks kewenangan belum sah: ${galat.join('; ')}`)
-    await simpanReferensi({ kewenangan: f.kewenangan || null, batasKapitalisasi: f.batasKapitalisasi, batasPemeliharaan: Number(f.batasPemeliharaan), sbsk: f.sbsk, tahunAnggaran: f.tahunAnggaran ? Number(f.tahunAnggaran) : null })
+    await simpanReferensi({ kewenangan: f.kewenangan || null, batasKapitalisasi: f.batasKapitalisasi, batasPemeliharaan: Number(f.batasPemeliharaan), sbsk: f.sbsk, tahunAnggaran: f.tahunAnggaran ? Number(f.tahunAnggaran) : null, tenggatStatus: f.tenggatStatus || null })
     setPesan('Referensi tersimpan dan langsung berlaku untuk semua satker.')
   }
 
@@ -46,6 +47,17 @@ export default function Referensi() {
             </Field>
           </div>
           <p className="mt-3 text-xs text-slate-500">Nilai bawaan: Rp{REFERENSI_DEFAULT.batasKapitalisasi.peralatan.toLocaleString('id-ID')} dan Rp{REFERENSI_DEFAULT.batasKapitalisasi.gedung.toLocaleString('id-ID')}. Sesuaikan dengan ketentuan kapitalisasi terbaru yang Anda ajarkan. Perubahan hanya berlaku untuk transaksi berikutnya.</p>
+        </Card>
+
+        <Card title="Tenggat per status tiket (latihan)" actions={f.tenggatStatus && <Button variant="secondary" onClick={() => setF({ ...f, tenggatStatus: null })}><RotateCcw size={16} /> Bawaan</Button>}>
+          <p className="mb-3 text-xs text-slate-500">Batas waktu (jam) tiket berada di satu status, dihitung sejak status terakhir berubah. Dipakai untuk penanda di Tugas Saya; tiket di analis yang lewat tenggat muncul di Tugas Saya dosen agar dapat ditarik atau diambil alih. Angka latihan, bukan ketentuan resmi.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Object.keys(TENGGAT_DEFAULT).map((k) => (
+              <Field key={k} label={`${k} ${STATUS_TIKET[k].label}`} hint={`Bawaan ${TENGGAT_DEFAULT[k]} jam`}>
+                <Input type="number" min="1" value={f.tenggatStatus?.[k] ?? TENGGAT_DEFAULT[k]} onChange={(e) => setF({ ...f, tenggatStatus: { ...TENGGAT_DEFAULT, ...f.tenggatStatus, [k]: Number(e.target.value) || TENGGAT_DEFAULT[k] } })} />
+              </Field>
+            ))}
+          </div>
         </Card>
 
         <Card title="Standar Barang dan Standar Kebutuhan (latihan)" actions={<Button variant="secondary" onClick={() => setF({ ...f, sbsk: [...f.sbsk, { id: Math.random().toString(36).slice(2, 8), jenis: '', satuan: 'unit', dasar: '', standar: 1 }] })}><Plus size={16} /> Tambah</Button>}>

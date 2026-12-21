@@ -44,11 +44,11 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/kodefikasi.js` | Parser CSV kodefikasi (impor dosen). Daftar aktif dipasang di `src/data/kodeBarang.js` (`setKodefikasi`). |
 | `src/lib/lampiran.js` | Validasi & pemotongan berkas lampiran (base64 di Firestore). |
 | `src/lib/ekspor.js` | Penulis .xlsx (fflate) dan PDF (jsPDF, dimuat saat dibutuhkan). Dipakai lewat `<TombolEkspor>`. |
-| `src/lib/tiket.js` | Mesin tiket ala SIMAN: status bernomor (1.1 Draf Satker … 9.x akhir), peran (operator, KPB, koordinator, analis), aksi + transisi, nomor tiket `PGL-{kodeSatker}-{tahun}-{urut}`. Daftar transisi wajib sama dengan `TRANSISI_TIKET()` di rules (dijaga `tests/tiket.test.js`). |
+| `src/lib/tiket.js` | Mesin tiket ala SIMAN: status bernomor (1.1 Draf Satker … 9.x akhir), peran (operator, KPB, koordinator, analis), aksi + transisi (termasuk koordinator `tarik_disposisi`/`ambil_alih` dari 2.2), tenggat per status (`TENGGAT_DEFAULT`, `tenggatTiket`; diubah di Referensi → `ref.tenggatStatus`), nomor tiket `PGL-{kodeSatker}-{tahun}-{urut}`. Daftar transisi wajib sama dengan `TRANSISI_TIKET()` di rules (dijaga `tests/tiket.test.js`). |
 | `src/lib/pengelolaan.js` | Pengelolaan tiga tahap: matriks kewenangan (`pemutusUsulan`, latihan, dapat diedit di Referensi), dokumen wajib per tahap, langkah tindak lanjut per jenis, syarat aksi tiket, billing/NTPN/jadwal PNBP simulasi, lelang, jangka waktu SK, validasi SK & ralat. |
 | `src/lib/cetakSK.js` | Cetak SK persetujuan (PDF, simulasi) + lampiran daftar aset. |
 | `src/lib/cetakKIB.js` | Cetak KIB per aset (PDF + QR) dan label NUP ber-QR (3×8 per A4); `isiKartu()`/`isiQR()` murni. |
-| `src/lib/wasdalPeriodik.js` | Laporan wasdal periodik: waktu periode (WIB), baris otomatis/manual, rekap, syarat kirim, ketepatan, konsolidasi, penertiban; konsolidasi berjenjang (`TINGKAT_KONSOLIDASI` Eselon I → Pengguna Barang → Kantor Wilayah → Direktorat, `snapshotKonsolidasi`, `syaratKonsolidasi`). |
+| `src/lib/wasdalPeriodik.js` | Laporan wasdal periodik: waktu periode (WIB), baris otomatis/manual, rekap, syarat kirim, ketepatan, konsolidasi, penertiban; kode formulir latihan (`FORMULIR_WASDAL`: PL-1 laporan, PL-2 BA pemantauan, PL-3 penertiban, PB-1…PB-5 konsolidasi), konsolidasi berjenjang (`TINGKAT_KONSOLIDASI` Eselon I → Pengguna Barang → Kantor Wilayah → Direktorat, `snapshotKonsolidasi`, `syaratKonsolidasi`). |
 | `src/lib/penilaianProses.js` | Ringkasan tiket dari log, skor proses satker (lama tiket, kelengkapan dokumen, pengembalian, ketepatan wasdal), skor analis, langkah skenario bertipe tiket. |
 | `src/lib/idle.js` | BMN idle: status & aksi (identifikasi → klarifikasi KPKNL → jawaban satker → penetapan/tidak idle → penyerahan), nomor `IDL-`, kandidat. `TRANSISI_IDLE()` di rules wajib sama (dijaga `tests/r5a.test.js`). |
 | `src/lib/evaluasi.js` | Evaluasi kinerja BMN: indikator teknis, utilisasi, finansial (komersial) / ekonomi (non komersial), scorecard berbobot, kategori + rekomendasi, syarat laporan & selesai. |
@@ -86,7 +86,7 @@ kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
   konsolidasiWasdal/{id} periodeId, tingkat eselon1|pengguna_barang|kanwil|direktorat, uid, nama, satkerIds[], rekap{}, catatan, dikirimPada
                        (id = periode-tingkat, eselon1: periode-eselon1-uid; sekali kirim; eselon1 oleh mahasiswa ditugaskan atas satker binaannya)
 referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[{id,jenis,dasar,standar,satuan,kodeAwalan,ukur}],
-                       tahunAnggaran, kewenangan[]|null
+                       tahunAnggaran, kewenangan[]|null, tenggatStatus{status: jam}|null
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
 skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
   kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}
@@ -207,6 +207,9 @@ Selesai (R1 + sebagian R2):
 - R5c: inventarisasi payung tingkat Pengguna Barang (rencana + tim ber-ST, diturunkan ke satker, rekap per tingkat, laporan),
   dashboard per fungsi (5 tab) + rekapitulasi per tingkat (dosen), konsolidasi wasdal berjenjang (Eselon I mahasiswa → Pengguna Barang
   → Kantor Wilayah → Direktorat, snapshot rekap per jenjang, ekspor).
+- Sisa PRD: tenggat per status tiket (penanda di Tugas Saya, detail, Usulan, Telaah; dapat diubah di Referensi), koordinator
+  menarik tiket dari analis (2.2→2.1, analis dilepas) atau mengambil alih analisis (2.2→2.3); tiket di analis yang lewat tenggat
+  muncul di Tugas Saya dosen; label Formulir PL/PB (latihan) pada ekspor wasdal.
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
@@ -236,4 +239,5 @@ Backlog (urutan disarankan):
   penelitian bersifat latihan. RP3BMN tidak memblokir usulan pengelolaan, hanya memberi peringatan.
 - Korwil digabung ke Eselon I; Kantor Wilayah dan Direktorat (sisi Pengelola) diperankan dosen. Indikator dashboard & skor pengamanan
   bersifat latihan (`dasbor.js`). Inventarisasi payung memakai satu tim untuk semua satker.
+- Tenggat per status tiket (jam) dan kode formulir PL/PB bersifat latihan, bukan ketentuan atau nomor formulir resmi.
 - Tarif premi asuransi, bobot scorecard evaluasi (40/30/30) dan ambang kategori kinerja bersifat latihan (`asuransi.js`, `evaluasi.js`).

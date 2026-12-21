@@ -176,11 +176,21 @@ export function cekSelesaiPenertiban(p, temuanSekarang = []) {
 // ---------------------------------------------------------------- konsolidasi berjenjang (R5c)
 // Eselon I (mahasiswa yang ditugaskan, untuk satker binaannya) → Pengguna Barang (dosen) → Pengelola Barang:
 // Kantor Wilayah → Direktorat (dosen memerankan). Setiap jenjang mengirim satu snapshot rekap yang tidak dapat diubah.
+/**
+ * Kode formulir wasdal (latihan, bukan nomor formulir resmi): PL = laporan sisi satker/Pengguna Barang tingkat
+ * kuasa (laporan periodik, BA pemantauan, penertiban), PB = konsolidasi berjenjang.
+ */
+export const FORMULIR_WASDAL = {
+  laporan: 'PL-1', pemantauan: 'PL-2', penertiban: 'PL-3',
+  eselon1: 'PB-1', pengguna_barang: 'PB-2', kanwil: 'PB-3', direktorat: 'PB-4', berjenjang: 'PB-5',
+}
+export const labelFormulir = (jenis) => (FORMULIR_WASDAL[jenis] ? `Formulir ${FORMULIR_WASDAL[jenis]} (latihan)` : '')
+
 export const TINGKAT_KONSOLIDASI = [
-  { id: 'eselon1', label: 'Eselon I', sisi: 'Pengguna Barang' },
-  { id: 'pengguna_barang', label: 'Pengguna Barang (K/L)', sisi: 'Pengguna Barang' },
-  { id: 'kanwil', label: 'Kantor Wilayah', sisi: 'Pengelola Barang' },
-  { id: 'direktorat', label: 'Direktorat', sisi: 'Pengelola Barang' },
+  { id: 'eselon1', label: 'Eselon I', sisi: 'Pengguna Barang', formulir: FORMULIR_WASDAL.eselon1 },
+  { id: 'pengguna_barang', label: 'Pengguna Barang (K/L)', sisi: 'Pengguna Barang', formulir: FORMULIR_WASDAL.pengguna_barang },
+  { id: 'kanwil', label: 'Kantor Wilayah', sisi: 'Pengelola Barang', formulir: FORMULIR_WASDAL.kanwil },
+  { id: 'direktorat', label: 'Direktorat', sisi: 'Pengelola Barang', formulir: FORMULIR_WASDAL.direktorat },
 ]
 export const idKonsolidasi = (periodeId, tingkat, uid) => (tingkat === 'eselon1' ? `${periodeId}-eselon1-${uid}` : `${periodeId}-${tingkat}`)
 

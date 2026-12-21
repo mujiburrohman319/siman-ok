@@ -2,7 +2,7 @@ import { cekRP3Usulan } from '../lib/perencanaan.js'
 import { useState } from 'react'
 import { orderBy, where } from 'firebase/firestore'
 import { lamaTiket, PERAN_TIKET, STATUS_TIKET } from '../lib/tiket.js'
-import TiketDetail, { BadgeStatusTiket } from '../components/TiketDetail.jsx'
+import TiketDetail, { BadgeStatusTiket, BadgeTenggat } from '../components/TiketDetail.jsx'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useCollection } from '../lib/hooks.js'
@@ -161,7 +161,7 @@ function DaftarTiket() {
             <tr key={t.id} className="cursor-pointer" onClick={() => setBuka(t.id)}>
               <Td><span className="block font-mono text-xs text-slate-500">{t.nomor}</span>{t.judul}</Td>
               <Td><BadgeStatusTiket s={t.status} /><span className="mt-1 block text-xs text-slate-500">{PERAN_TIKET[STATUS_TIKET[t.status]?.posisi] || ''}</span></Td>
-              <Td className="whitespace-nowrap text-xs">{STATUS_TIKET[t.status]?.akhir ? '—' : t.statusSejak ? lamaTiket(t.statusSejak.toMillis()) : '…'}</Td>
+              <Td className="whitespace-nowrap text-xs">{STATUS_TIKET[t.status]?.akhir ? '—' : t.statusSejak ? lamaTiket(t.statusSejak.toMillis()) : '…'} <BadgeTenggat t={t} ringkas /></Td>
             </tr>
           ))}
         </Table>

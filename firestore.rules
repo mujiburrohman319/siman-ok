@@ -34,7 +34,7 @@ service cloud.firestore {
     // Tabel transisi tiket "dari>ke:peran". WAJIB sama dengan AKSI_TIKET di src/lib/tiket.js (dijaga tests/tiket.test.js).
     function TRANSISI_TIKET() {
       return ['1.1>1.2:operator', '1.1>9.3:operator', '1.2>1.1:kpb', '1.2>2.1:kpb', '2.1>1.1:koordinator',
-        '2.1>2.2:koordinator', '2.2>1.1:analis', '2.2>2.3:analis', '2.3>2.2:koordinator', '2.3>3.1:koordinator',
+        '2.1>2.2:koordinator', '2.2>1.1:analis', '2.2>2.1:koordinator', '2.2>2.3:analis', '2.2>2.3:koordinator', '2.3>2.2:koordinator', '2.3>3.1:koordinator',
         '2.3>9.2:koordinator', '3.1>3.1:koordinator', '3.1>3.2:operator', '3.2>3.1:kpb', '3.2>9.1:kpb'];
     }
     function STATUS_AKHIR_TIKET() { return ['9.1', '9.2', '9.3']; }

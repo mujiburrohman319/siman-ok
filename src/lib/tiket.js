@@ -32,6 +32,9 @@ export const AKSI_TIKET = [
   { kode: 'disposisi', label: 'Disposisi ke analis', dari: '2.1', ke: '2.2', peran: 'koordinator', butuhAnalis: true },
   { kode: 'kembalikan_satker', label: 'Kembalikan ke satker', dari: '2.1', ke: '1.1', peran: 'koordinator', kembali: true },
   { kode: 'selesai_analisis', label: 'Selesai analisis', dari: '2.2', ke: '2.3', peran: 'analis' },
+  // Koordinator mengambil alih bila analis tidak bergerak: tarik untuk disposisi ulang, atau putus sendiri.
+  { kode: 'tarik_disposisi', label: 'Tarik dari analis', dari: '2.2', ke: '2.1', peran: 'koordinator', lepasAnalis: true, kembali: true, luarPosisi: true },
+  { kode: 'ambil_alih', label: 'Ambil alih analisis', dari: '2.2', ke: '2.3', peran: 'koordinator', luarPosisi: true },
   { kode: 'minta_kelengkapan', label: 'Minta kelengkapan ke satker', dari: '2.2', ke: '1.1', peran: 'analis', kembali: true },
   { kode: 'revisi_analisis', label: 'Kembalikan ke analis', dari: '2.3', ke: '2.2', peran: 'koordinator', kembali: true },
   { kode: 'setujui', label: 'Setujui & terbitkan SK', dari: '2.3', ke: '3.1', peran: 'koordinator' },
@@ -101,6 +104,7 @@ export function terapkanAksi(tiket, kodeAksi, aktor, opsi = {}) {
     patch.analisUid = opsi.analisUid
     patch.analisNama = opsi.analisNama || ''
   }
+  if (aksi.lepasAnalis) { patch.analisUid = ''; patch.analisNama = '' }
   const log = { aksi: aksi.kode, dari: tiket.status, ke: aksi.ke, peran: aksi.peran, uid: aktor.uid, nama: aktor.nama || '', catatan }
   return { patch, log, aksi }
 }
@@ -117,6 +121,26 @@ export function lamaTiket(mulaiMs, sekarangMs = Date.now()) {
   if (jam) return `${jam} jam ${menit % 60} menit`
   return `${menit} menit`
 }
+
+/**
+ * Tenggat per status (jam, latihan; dapat diubah dosen di Referensi → ref.tenggatStatus).
+ * Dihitung dari statusSejak (waktu server saat status terakhir berubah).
+ */
+export const TENGGAT_DEFAULT = { '1.1': 72, '1.2': 48, '2.1': 24, '2.2': 48, '2.3': 24, '3.1': 168, '3.2': 48 }
+
+/** Tenggat tiket pada status sekarang: {jam, batasMs, sisaMs, tingkat aman|dekat|lewat, label}; null bila tiket final/tanpa tenggat. */
+export function tenggatTiket(tiket, ref = null, sekarangMs = Date.now()) {
+  if (!tiket || STATUS_TIKET[tiket.status]?.akhir) return null
+  const mulai = typeof tiket.statusSejak?.toMillis === 'function' ? tiket.statusSejak.toMillis() : Number(tiket.statusSejak)
+  const jam = Number(ref?.tenggatStatus?.[tiket.status] ?? TENGGAT_DEFAULT[tiket.status])
+  if (!mulai || !(jam > 0)) return null
+  const batasMs = mulai + jam * 36e5
+  const sisaMs = batasMs - sekarangMs
+  const tingkat = sisaMs < 0 ? 'lewat' : sisaMs <= Math.min(jam * 36e5 * 0.25, 12 * 36e5) ? 'dekat' : 'aman'
+  const label = tingkat === 'lewat' ? `lewat ${lamaTiket(batasMs, sekarangMs)}` : `sisa ${lamaTiket(sekarangMs, batasMs)}`
+  return { jam, batasMs, sisaMs, tingkat, label }
+}
+export const TONE_TENGGAT = { aman: 'teal', dekat: 'amber', lewat: 'rose' }
 
 /** Daftar transisi "dari>ke:peran" — sumber untuk TRANSISI_TIKET() di firestore.rules. */
 export const transisiRules = () => [...new Set(AKSI_TIKET.map((a) => `${a.dari}>${a.ke}:${a.peran}`))].sort()

@@ -19,7 +19,7 @@ export const DAFTAR_CEK = [
   { id: 'penugasan', kelompok: 'rules', label: 'Penugasan analis/verifikator (semua kelas)', fitur: 'R4a/R5b', tipe: 'group', koleksi: 'penugasan' },
   { id: 'payung', kelompok: 'rules', label: 'Inventarisasi payung kelas', fitur: 'R5c', tipe: 'koleksi', butuhKelas: true, path: (c) => ['kelas', c.kelasId, 'inventarisasiPayung'] },
   { id: 'konsolidasi', kelompok: 'rules', label: 'Konsolidasi wasdal berjenjang', fitur: 'R5c', tipe: 'koleksi', butuhKelas: true, path: (c) => ['kelas', c.kelasId, 'konsolidasiWasdal'], filter: ['periodeId', '==', '__cek__'] },
-  { id: 'tiket-koordinator', kelompok: 'indeks', label: 'Tiket menunggu koordinator', fitur: 'Tugas Saya (dosen)', tipe: 'group', koleksi: 'tiket', filter: ['posisi', '==', 'koordinator'] },
+  { id: 'tiket-koordinator', kelompok: 'indeks', label: 'Tiket menunggu koordinator', fitur: 'Tugas Saya (dosen)', tipe: 'group', koleksi: 'tiket', filter: ['posisi', 'in', ['koordinator', 'analis']] },
   { id: 'tiket-analis', kelompok: 'indeks', label: 'Tiket disposisi analis', fitur: 'Tugas Saya (analis)', tipe: 'group', koleksi: 'tiket', filter: ['analisUid', '==', '__cek__'] },
   { id: 'rkbmn-diajukan', kelompok: 'indeks', label: 'RKBMN menunggu penelaahan', fitur: 'Telaah', tipe: 'group', koleksi: 'rkbmn', filter: ['status', '==', 'diajukan'] },
   { id: 'rkbmn-berjenjang', kelompok: 'indeks', label: 'RKBMN verifikasi berjenjang', fitur: 'Telaah', tipe: 'group', koleksi: 'rkbmn', filter: ['status', 'in', ['verif_es1', 'verif_pb']] },
