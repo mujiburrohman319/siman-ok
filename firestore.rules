@@ -427,6 +427,17 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // Opname fisik persediaan: bukti pelaksanaan (juga tanpa selisih) untuk wasdal opname semesteran; tidak dapat diubah.
+      match /opnamePersediaan/{id} {
+        allow read: if isStaff() || isMember(s);
+        allow create: if (isStaff() || isMember(s))
+          && request.resource.data.dibuatOleh == request.auth.uid
+          && request.resource.data.tanggal is string && request.resource.data.tanggal.size() == 10
+          && request.resource.data.nomorBA is string && request.resource.data.nomorBA.size() > 0
+          && request.resource.data.hasil is map;
+        allow update, delete: if false;
+      }
+
       // Rekonsiliasi: data SAKTI berasal dari unit akuntansi (dosen); KPB menulis penjelasan selisih
       // dan tidak dapat mengubahnya lagi setelah Berita Acara Rekonsiliasi final.
       match /sakti/{id} {

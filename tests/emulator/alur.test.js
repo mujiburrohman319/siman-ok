@@ -324,6 +324,17 @@ describe('persediaan: saldo awal → pemakaian FIFO → opname → LBKP persedia
 
     const { updateDoc } = await import('firebase/firestore')
     await ditolak(updateDoc(doc(db, 'satker', s1.id, 'persediaan', kertas.id), { saldoQty: 1000 }))
+
+    // Wasdal persediaan: tanpa catatan opname semester lalu → temuan; setelah opname (tanpa selisih) dicatat → hilang
+    const { temuanPersediaan } = await import('../../src/lib/wasdalPersediaan.js')
+    const tgl = new Date(`${tahun}-08-15T00:00:00Z`)
+    const opnameLama = (await ambil('satker', s1.id, 'opnamePersediaan'))
+    const kodeT = (o) => temuanPersediaan({ persediaan: barang, mutasiPersediaan: mutasi.map((m) => ({ ...m, sumber: null })), opnamePersediaan: o, tanggal: tgl }).map((t) => t.kode)
+    assert.ok(kodeT(opnameLama).includes('OPNAME_PERSEDIAAN'))
+    await lib.catatOpnamePersediaan({ satkerId: s1.id, uid: uid.mhs1, tanggal: `${tahun}-06-30`, nomorBA: 'BA-OP-2', hasil: { [kertas.id]: { buku: 4, fisik: 4 } } })
+    const op = await ambil('satker', s1.id, 'opnamePersediaan')
+    assert.equal(op.length, 1); assert.equal(op[0].jumlahSelisih, 0)
+    assert.ok(!kodeT(op).includes('OPNAME_PERSEDIAAN'))
   })
 })
 

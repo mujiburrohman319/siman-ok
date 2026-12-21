@@ -5,6 +5,7 @@ import { cariKode, golonganDari } from '../data/kodeBarang.js'
 import {
   AKUN, REFERENSI_DEFAULT, hitungLBKP, hitungPenyusutanPerAkun, isIntrakomptabel, kelompokNeraca, rupiah, saldoDariAset,
 } from './bmn.js'
+import { temuanPersediaan } from './wasdalPersediaan.js'
 
 export const TINGKAT = { tinggi: 'Tinggi', sedang: 'Sedang', rendah: 'Rendah' }
 const URUT = { tinggi: 0, sedang: 1, rendah: 2 }
@@ -12,10 +13,12 @@ const PENGHAPUSAN = ['penghapusan', 'pemusnahan', 'penjualan', 'hibah', 'tukar_m
 const iso = (d) => new Date(d).toISOString().slice(0, 10)
 
 /**
- * @param {{aset:object[], transaksi:object[], usulan?:object[], inventarisasi?:object[], pnbp?:object[], ref?:object, tanggal?:Date|string}} d
+ * @param {{aset:object[], transaksi:object[], usulan?:object[], inventarisasi?:object[], pnbp?:object[], ref?:object, tanggal?:Date|string,
+ *   persediaan?:object[], mutasiPersediaan?:object[], opnamePersediaan?:object[], sakti?:object[], rekonsiliasi?:object[]}} d
+ *   Lima argumen terakhir opsional: temuan persediaan & rekonsiliasi (wasdalPersediaan.js) hanya dihitung bila diberikan.
  * @returns {{kode, tingkat, judul, uraian, rekomendasi, dasar, asetIds:string[], tautan}[]} urut dari tingkat tertinggi
  */
-export function temuanWasdal({ aset = [], transaksi = [], usulan = [], inventarisasi = [], pnbp = [], ref = REFERENSI_DEFAULT, tanggal = new Date() }) {
+export function temuanWasdal({ aset = [], transaksi = [], usulan = [], inventarisasi = [], pnbp = [], ref = REFERENSI_DEFAULT, tanggal = new Date(), ...lain }) {
   const out = []
   const hariIni = iso(tanggal)
   const aktif = aset.filter((a) => a.status === 'aktif')
@@ -174,6 +177,9 @@ export function temuanWasdal({ aset = [], transaksi = [], usulan = [], inventari
     rekomendasi: 'Periksa tanggal dokumen sumber; tanggal pembukuan mengikuti tanggal dokumen.',
     dasar: 'Pembukuan berdasarkan dokumen sumber yang sah',
   })
+
+  // 15–19. Persediaan (opname semesteran, usang) dan hasil rekonsiliasi SIMAK–SAKTI
+  if (Object.keys(lain).length) out.push(...temuanPersediaan({ ...lain, transaksi, ref, tanggal }))
 
   return out.sort((a, b) => URUT[a.tingkat] - URUT[b.tingkat])
 }

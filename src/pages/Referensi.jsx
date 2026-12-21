@@ -22,7 +22,7 @@ export default function Referensi() {
   async function simpan() {
     const galat = f.kewenangan ? validasiMatriks(f.kewenangan) : []
     if (galat.length) return setPesan(`Matriks kewenangan belum sah: ${galat.join('; ')}`)
-    await simpanReferensi({ kewenangan: f.kewenangan || null, batasKapitalisasi: f.batasKapitalisasi, batasPemeliharaan: Number(f.batasPemeliharaan), sbsk: f.sbsk, tahunAnggaran: f.tahunAnggaran ? Number(f.tahunAnggaran) : null, tenggatStatus: f.tenggatStatus || null })
+    await simpanReferensi({ kewenangan: f.kewenangan || null, batasKapitalisasi: f.batasKapitalisasi, batasPemeliharaan: Number(f.batasPemeliharaan), batasUsangHari: Number(f.batasUsangHari) || REFERENSI_DEFAULT.batasUsangHari, sbsk: f.sbsk, tahunAnggaran: f.tahunAnggaran ? Number(f.tahunAnggaran) : null, tenggatStatus: f.tenggatStatus || null })
     setPesan('Referensi tersimpan dan langsung berlaku untuk semua satker.')
   }
 
@@ -41,6 +41,9 @@ export default function Referensi() {
             </Field>
             <Field label="Objek RKBMN pemeliharaan, nilai per unit ≥ (Rp)" hint="PMK 150/2014: Rp100 juta">
               <Input type="number" value={f.batasPemeliharaan} onChange={(e) => setF({ ...f, batasPemeliharaan: e.target.value })} />
+            </Field>
+            <Field label="Persediaan berpotensi usang setelah (hari tanpa pemakaian)" hint="Latihan; dipakai temuan wasdal persediaan">
+              <Input type="number" min="30" value={f.batasUsangHari ?? REFERENSI_DEFAULT.batasUsangHari} onChange={(e) => setF({ ...f, batasUsangHari: e.target.value })} />
             </Field>
             <Field label="Tahun anggaran berjalan (simulasi)" hint={`Kosong = tahun kalender (${new Date().getFullYear()}). Menentukan kapan usulan perubahan RKBMN dapat diajukan.`}>
               <Input type="number" min="2000" placeholder={String(new Date().getFullYear())} value={f.tahunAnggaran ?? ''} onChange={(e) => setF({ ...f, tahunAnggaran: e.target.value })} />

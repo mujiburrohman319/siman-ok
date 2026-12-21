@@ -305,6 +305,17 @@ describe('persediaan', () => {
     await assertFails(dosen().doc('satker/s1/mutasiPersediaan/m0').delete())
     await assertFails(dosen().doc('satker/s1/persediaan/b1').delete())
   })
+  test('catatan opname: anggota mencatat atas namanya; tidak dapat diubah/dihapus; satker lain ditolak', async () => {
+    const isi = { tanggal: '2026-06-30', nomorBA: 'BA-OP-1', hasil: { b1: { buku: 10, fisik: 10 } }, dibuatOleh: 'mhs1' }
+    await assertSucceeds(mhs1().doc('satker/s1/opnamePersediaan/o1').set(isi))
+    await assertFails(mhs1().doc('satker/s1/opnamePersediaan/o2').set({ ...isi, dibuatOleh: 'apip1' }))
+    await assertFails(mhs1().doc('satker/s1/opnamePersediaan/o3').set({ ...isi, nomorBA: '' }))
+    await assertFails(mhs2().doc('satker/s1/opnamePersediaan/o4').set({ ...isi, dibuatOleh: 'mhs2' }))
+    await assertFails(mhs2().doc('satker/s1/opnamePersediaan/o1').get())
+    await assertFails(mhs1().doc('satker/s1/opnamePersediaan/o1').update({ nomorBA: 'X' }))
+    await assertFails(dosen().doc('satker/s1/opnamePersediaan/o1').delete())
+    await assertSucceeds(dosen().doc('satker/s1/opnamePersediaan/o1').get())
+  })
 })
 
 describe('usulan perubahan hasil penelaahan RKBMN', () => {
