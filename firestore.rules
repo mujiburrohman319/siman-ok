@@ -38,6 +38,15 @@ service cloud.firestore {
         '2.3>9.2:koordinator', '3.1>3.1:koordinator', '3.1>3.2:operator', '3.2>3.1:kpb', '3.2>9.1:kpb'];
     }
     function STATUS_AKHIR_TIKET() { return ['9.1', '9.2', '9.3']; }
+    // Verifikator RKBMN berjenjang: mahasiswa yang ditugaskan dosen sebagai Eselon I / Pengguna Barang (field eselon1 / penggunaBarang).
+    function ditugasi(s, f) {
+      return signedIn() && exists(penugasanPath(s)) && s in get(penugasanPath(s)).data.get(f, []);
+    }
+    function bertugasRKBMN(s) { return ditugasi(s, 'eselon1') || ditugasi(s, 'penggunaBarang') || isAnalis(s); }
+    // Alur RKBMN berjenjang "dari>ke:pihak" (sama dengan AKSI_RKBMN di src/lib/perencanaan.js; dijaga tests/perencanaan.test.js)
+    function TRANSISI_RKBMN() {
+      return ['reviu_apip>verif_es1:apip', 'reviu_apip>draft:apip', 'verif_es1>verif_pb:eselon1', 'verif_es1>dikembalikan:eselon1', 'verif_pb>diajukan:pengguna_barang', 'verif_pb>dikembalikan:pengguna_barang'];
+    }
     function isApip(s) { return signedIn() && request.auth.uid in satkerDoc(s).get('apipUids', []); }
     function berubah() { return request.resource.data.diff(resource.data).affectedKeys(); }
     // Alur penetapan BMN idle (sama dengan AKSI_IDLE di src/lib/idle.js; dijaga tests/r5a.test.js)
@@ -124,7 +133,7 @@ service cloud.firestore {
     }
 
     match /satker/{s} {
-      allow read: if isStaff() || (signedIn() && request.auth.uid in resource.data.anggota) || isAnalis(s);
+      allow read: if isStaff() || (signedIn() && request.auth.uid in resource.data.anggota) || isAnalis(s) || bertugasRKBMN(s);
       allow write: if isStaff();
 
       // Tiket ala SIMAN: status hanya berpindah menurut TRANSISI_TIKET() oleh peran yang memegang tiket,
@@ -318,9 +327,11 @@ service cloud.firestore {
       }
 
       match /rkbmn/{id} {
-        // KPB hanya menyusun isi; CHR APIP, telaah, dan tanda tangan diisi pihak masing-masing.
+        // KPB hanya menyusun isi; CHR APIP, verifikasi Eselon I/Pengguna Barang, penelitian, telaah, dan tanda tangan
+        // diisi pihak masing-masing menurut TRANSISI_RKBMN().
         function fieldPenyusun() { return ['tahun', 'jenis', 'baris', 'status', 'riwayat', 'updatedAt']; }
-        allow read: if isStaff() || isMember(s);
+        function transisiRk(pihak) { return (resource.data.status + '>' + request.resource.data.status + ':' + pihak) in TRANSISI_RKBMN(); }
+        allow read: if isStaff() || isMember(s) || bertugasRKBMN(s);
         allow create: if isStaff() || (isMember(s)
           && request.resource.data.status == 'draft'
           && request.resource.data.keys().hasOnly(fieldPenyusun()));
@@ -329,10 +340,18 @@ service cloud.firestore {
               && resource.data.status in ['draft', 'dikembalikan']
               && request.resource.data.status in ['draft', 'reviu_apip']
               && berubah().hasOnly(fieldPenyusun()))
-          || (isApip(s)
-              && resource.data.status == 'reviu_apip'
-              && request.resource.data.status in ['diajukan', 'draft']
+          || (isApip(s) && transisiRk('apip')
               && berubah().hasOnly(['status', 'reviuApip', 'riwayat', 'updatedAt']))
+          || (ditugasi(s, 'eselon1') && transisiRk('eselon1')
+              && berubah().hasOnly(['status', 'verifikasi', 'riwayat', 'updatedAt'])
+              && request.resource.data.verifikasi.diff(resource.data.get('verifikasi', {})).affectedKeys().hasOnly(['es1']))
+          || (ditugasi(s, 'penggunaBarang') && transisiRk('pengguna_barang')
+              && berubah().hasOnly(['status', 'verifikasi', 'riwayat', 'updatedAt'])
+              && request.resource.data.verifikasi.diff(resource.data.get('verifikasi', {})).affectedKeys().hasOnly(['pb']))
+          // Penelitian analis KPKNL: hanya field penelitian, selama dokumen menunggu penelaahan.
+          || (isAnalis(s)
+              && resource.data.status == 'diajukan'
+              && berubah().hasOnly(['penelitian', 'updatedAt']))
           // Usulan Perubahan Hasil Penelaahan: KPB hanya mengisi field perubahan (draf/diajukan),
           // tidak saat usulan sebelumnya masih ditelaah, dan tidak dapat mengisi telaah sendiri.
           || (isMember(s)
@@ -342,6 +361,12 @@ service cloud.firestore {
               && !('telaah' in request.resource.data.perubahan)
               && resource.data.get('perubahan', {}).get('status', '') != 'diajukan');
         allow delete: if isStaff() || (isMember(s) && resource.data.status == 'draft');
+      }
+
+      // SBSK eksisting per tahun: jumlah dasar (pegawai/pejabat) diisi satker; hasil dihitung ulang dari Daftar Barang.
+      match /sbskEksisting/{tahun} {
+        allow read: if isStaff() || isMember(s) || bertugasRKBMN(s);
+        allow write: if isStaff() || isMember(s);
       }
 
       match /usulan/{id} {

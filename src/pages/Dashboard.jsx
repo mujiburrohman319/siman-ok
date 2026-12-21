@@ -1,3 +1,4 @@
+import { STATUS_RKBMN } from '../lib/perencanaan.js'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, ChevronRight, ClipboardList, Landmark, PieChart, Scale, TrendingDown, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
@@ -103,12 +104,6 @@ function Isi() {
 }
 
 export function StatusRKBMN({ status }) {
-  const m = {
-    draft: ['slate', 'Draf'],
-    reviu_apip: ['amber', 'Reviu APIP'],
-    diajukan: ['blue', 'Ditelaah Pengelola'],
-    dikembalikan: ['rose', 'Dikembalikan'],
-    disetujui: ['teal', 'Hasil Penelaahan terbit'],
-  }[status] || ['slate', status]
-  return <Badge tone={m[0]}>{m[1]}</Badge>
+  const m = STATUS_RKBMN[status] || { tone: 'slate', label: status }
+  return <Badge tone={m.tone}>{m.label}</Badge>
 }

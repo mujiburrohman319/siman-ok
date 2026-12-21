@@ -159,10 +159,11 @@ describe('RKBMN', () => {
     await assertSucceeds(mhs1().doc('satker/s1/rkbmn/2028-pengadaan').set({ status: 'draft', baris: [] }))
     await assertFails(mhs1().doc('satker/s1/rkbmn/2028-pemeliharaan').set({ status: 'diajukan', baris: [] }))
   })
-  test('alur draft → reviu APIP → diajukan', async () => {
+  test('alur draft → reviu APIP → verifikasi Eselon I', async () => {
     await assertSucceeds(r(mhs1()).update({ status: 'reviu_apip' }))
     await assertFails(r(mhs1()).update({ status: 'diajukan' })) // KPB tidak melompati APIP
-    await assertSucceeds(r(apip1()).update({ status: 'diajukan', reviuApip: { catatan: 'ok' } }))
+    await assertFails(r(apip1()).update({ status: 'diajukan', reviuApip: { catatan: 'ok' } })) // APIP tidak melompati Eselon I
+    await assertSucceeds(r(apip1()).update({ status: 'verif_es1', reviuApip: { catatan: 'ok' } }))
     await assertFails(r(mhs1()).update({ status: 'draft' })) // sudah di tangan Pengelola
   })
   test('APIP dapat mengembalikan ke draft', async () => {
@@ -241,8 +242,8 @@ describe('celah yang ditutup: pembukuan & RKBMN tidak dapat dipalsukan', () => {
     assertFails(mhs1().doc('satker/s1/rkbmn/2029-pengadaan').set({ status: 'draft', baris: [], tandaTangan: [{ peran: 'Pengelola Barang' }] })))
   test('H: APIP hanya mengisi CHR dan status, bukan mengubah isi', async () => {
     await mhs1().doc('satker/s1/rkbmn/2027-pengadaan').update({ status: 'reviu_apip' })
-    await assertFails(apip1().doc('satker/s1/rkbmn/2027-pengadaan').update({ status: 'diajukan', baris: [{ uraian: 'tambahan' }] }))
-    await assertFails(apip1().doc('satker/s1/rkbmn/2027-pengadaan').update({ status: 'diajukan', telaah: { catatan: 'ok' } }))
+    await assertFails(apip1().doc('satker/s1/rkbmn/2027-pengadaan').update({ status: 'verif_es1', baris: [{ uraian: 'tambahan' }] }))
+    await assertFails(apip1().doc('satker/s1/rkbmn/2027-pengadaan').update({ status: 'verif_es1', telaah: { catatan: 'ok' } }))
   })
   test('penyusun tetap dapat menyimpan draf dengan riwayat', () =>
     assertSucceeds(mhs1().doc('satker/s1/rkbmn/2027-pengadaan').set({ tahun: 2027, jenis: 'pengadaan', baris: [{ uraian: 'Laptop' }], status: 'reviu_apip', riwayat: [{ status: 'reviu_apip' }] }, { merge: true })))
@@ -661,5 +662,53 @@ describe('R5a: BMN idle, asuransi, evaluasi kinerja', () => {
     await assertSucceeds(mhs1().doc('satker/s1/evaluasi/e1').update({ monitoring: [{ triwulan: 'I', realisasi: 'Dipakai 6 jam/hari' }] }))
     await assertSucceeds(dosen().doc('satker/s1/evaluasi/e1').update({ status: 'selesai' }))
     await assertFails(dosen().doc('satker/s1/evaluasi/e1').update({ simpulan: 'x' }))
+  })
+})
+
+describe('R5b: RKBMN berjenjang, penelitian KPKNL, SBSK eksisting', () => {
+  const R = 'satker/s1/rkbmn/2027-pengadaan'
+  beforeEach(() => env.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore()
+    await db.doc('users/es1').set({ nama: 'Es1', role: 'kpb', satkerId: 's2', kelasId: 'k1' })
+    await db.doc('users/pb1').set({ nama: 'PB', role: 'kpb', satkerId: 's2', kelasId: 'k1' })
+    await db.doc('kelas/k1/penugasan/es1').set({ eselon1: ['s1'] })
+    await db.doc('kelas/k1/penugasan/pb1').set({ penggunaBarang: ['s1'] })
+    await db.doc('kelas/k1/penugasan/mhs2').set({ peran: ['analis_kpknl'], satkerTugas: ['s1'] })
+    await db.doc(R).set({ status: 'verif_es1', baris: [{ id: 'b1', usulan: 2 }], reviuApip: { catatan: 'ok' } })
+  }))
+  const es1 = () => env.authenticatedContext('es1').firestore()
+  const pb1 = () => env.authenticatedContext('pb1').firestore()
+
+  test('Eselon I dan Pengguna Barang hanya pada tahapnya, hanya field verifikasi miliknya', async () => {
+    await assertSucceeds(es1().doc(R).get())
+    await assertSucceeds(es1().doc('satker/s1').get())
+    await assertFails(es1().doc('satker/s1/aset/a1').get())
+    await assertFails(pb1().doc(R).update({ status: 'verif_pb', verifikasi: { es1: { hasil: 'lolos' } } }))
+    await assertFails(es1().doc(R).update({ status: 'diajukan', verifikasi: { es1: { hasil: 'lolos' } } }))
+    await assertFails(es1().doc(R).update({ status: 'verif_pb', verifikasi: { pb: { hasil: 'lolos' } } }))
+    await assertFails(es1().doc(R).update({ status: 'verif_pb', verifikasi: { es1: { hasil: 'lolos' } }, baris: [] }))
+    await assertSucceeds(es1().doc(R).update({ status: 'verif_pb', verifikasi: { es1: { hasil: 'lolos' } } }))
+    await assertFails(es1().doc(R).update({ status: 'dikembalikan', verifikasi: { es1: { hasil: 'dikembalikan' } } }))
+    await assertFails(pb1().doc(R).update({ status: 'diajukan', verifikasi: { es1: { hasil: 'x' }, pb: { hasil: 'lolos' } } }))
+    await assertSucceeds(pb1().doc(R).update({ status: 'diajukan', verifikasi: { es1: { hasil: 'lolos' }, pb: { hasil: 'lolos' } } }))
+    await assertFails(pb1().doc(R).update({ status: 'disetujui' }))
+  })
+
+  test('analis KPKNL meneliti dokumen yang diajukan, tidak dapat memutus', async () => {
+    await assertFails(mhs2().doc(R).update({ penelitian: { simpulan: 'x' } })) // belum diajukan
+    await env.withSecurityRulesDisabled((c) => c.firestore().doc(R).update({ status: 'diajukan' }))
+    await assertSucceeds(mhs2().doc(R).update({ penelitian: { simpulan: 'Layak', rekomendasi: { b1: { status: 'setuju' } } } }))
+    await assertFails(mhs2().doc(R).update({ status: 'disetujui' }))
+    await assertFails(mhs2().doc(R).update({ baris: [] }))
+    await assertFails(mhs1().doc(R).update({ penelitian: { simpulan: 'diri sendiri' } }))
+  })
+
+  test('SBSK eksisting: satker menulis, verifikator membaca', async () => {
+    await assertSucceeds(mhs1().doc('satker/s1/sbskEksisting/2027').set({ dasar: { 'laptop-pegawai': 6 } }))
+    await assertSucceeds(es1().doc('satker/s1/sbskEksisting/2027').get())
+    await assertFails(es1().doc('satker/s1/sbskEksisting/2027').set({ dasar: {} }))
+    await assertSucceeds(mhs2().doc('satker/s1/sbskEksisting/2027').get())
+    await assertFails(mhs2().doc('satker/s1/sbskEksisting/2027').set({ dasar: {} }))
+    await assertFails(mhs1().doc('satker/s2/sbskEksisting/2027').get())
   })
 })

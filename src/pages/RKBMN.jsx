@@ -3,7 +3,10 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useDoc } from '../lib/hooks.js'
-import { rkbmnId, simpanPerubahanRKBMN, simpanRKBMN } from '../lib/db.js'
+import { rkbmnId, simpanPerubahanRKBMN, simpanRKBMN, simpanSbskEksisting } from '../lib/db.js'
+import { daftarKode } from '../data/kodeBarang.js'
+import { JENIS_RKBMN, STATUS_SBSK, barisDariSbsk, bentukAwal, cekObjekRP3, jenisRP3, pihakRKBMN, sbskEksisting } from '../lib/perencanaan.js'
+import { JejakVerifikasi, PanelVerifikasi, TahapanRKBMN, TombolCetakHP } from '../components/RKBMNBerjenjang.jsx'
 import PilihKode from '../components/PilihKode.jsx'
 import { KONDISI, bandingkanBarisRKBMN, bolehUsulPerubahan, cekObjekPemeliharaan, rupiah, validasiBarisPengadaan } from '../lib/bmn.js'
 import PerluSatker from '../components/PerluSatker.jsx'
@@ -22,11 +25,11 @@ export default function RKBMN() {
     <>
       <PageHeader
         title="Rencana Kebutuhan BMN"
-        desc="RKBMN pengadaan dan pemeliharaan untuk satu tahun anggaran (PMK 150/2014). Disusun KPB, direviu APIP, lalu ditelaah Pengelola Barang."
+        desc="RKBMN pengadaan & pemeliharaan serta RP3BMN (rencana penggunaan, pemanfaatan, pemindahtanganan, penghapusan) untuk satu tahun anggaran. Disusun KPB, direviu APIP, diverifikasi Eselon I dan Pengguna Barang, lalu diteliti dan ditelaah Pengelola Barang."
         actions={
           <>
             <Select value={tahun} onChange={(e) => setTahun(Number(e.target.value))} options={[tahunIni, tahunIni + 1, tahunIni + 2].map((t) => ({ value: t, label: `TA ${t}` }))} className="w-32" />
-            <Select value={jenis} onChange={(e) => setJenis(e.target.value)} options={[{ value: 'pengadaan', label: 'Pengadaan' }, { value: 'pemeliharaan', label: 'Pemeliharaan' }]} className="w-40" />
+            <Select value={jenis} onChange={(e) => setJenis(e.target.value)} options={Object.entries(JENIS_RKBMN).map(([k, v]) => ({ value: k, label: `${v.grup === 'RP3BMN' ? 'RP3BMN · ' : ''}${v.label}` }))} className="w-56" />
           </>
         }
       />
@@ -43,13 +46,14 @@ function Dokumen({ tahun, jenis }) {
   const [baris, setBaris] = useState([])
   const [pesan, setPesan] = useState(null)
   const toast = useToast()
-  const [chr, setChr] = useState('')
 
   useEffect(() => { if (!loading) setBaris(dok?.baris || []) }, [loading, dok?.updatedAt?.seconds]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = dok?.status || 'draft'
   const dapatEdit = !isStaff && ['draft', 'dikembalikan'].includes(status)
   const isApip = satker?.apipUids?.includes(user.uid)
+  const pihak = pihakRKBMN(satkerId, { isStaff, apip: isApip })
+  const catatanKembali = status === 'dikembalikan' && [dok?.verifikasi?.es1, dok?.verifikasi?.pb, dok?.telaah].filter((v) => v?.catatan && v.hasil !== 'lolos').at(-1)
 
   const riwayat = (s, catatan = '') => [...(dok?.riwayat || []), { status: s, oleh: profil.nama, waktu: new Date().toISOString(), catatan }]
 
@@ -63,7 +67,7 @@ function Dokumen({ tahun, jenis }) {
         ...(statusBaru !== status ? { riwayat: riwayat(statusBaru, extra.catatanRiwayat) } : {}),
         ...extra.patch,
       })
-      toast.sukses({ draft: 'Draf tersimpan.', reviu_apip: 'RKBMN dikirim untuk reviu APIP.', diajukan: 'RKBMN diteruskan ke Pengelola Barang.' }[statusBaru] || 'Tersimpan.')
+      toast.sukses({ draft: 'Draf tersimpan.', reviu_apip: 'RKBMN dikirim untuk reviu APIP.' }[statusBaru] || 'Tersimpan.')
     } catch (e) {
       setPesan({ tone: 'rose', teks: e.message })
     }
@@ -73,15 +77,18 @@ function Dokumen({ tahun, jenis }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <StatusRKBMN status={status} />
-        {status === 'dikembalikan' && dok?.telaah?.catatan && <Alert tone="rose">Catatan Pengelola Barang: {dok.telaah.catatan}</Alert>}
-        {status === 'disetujui' && <Alert tone="teal">Hasil Penelaahan RKBMN telah ditandatangani Pengguna Barang dan Pengelola Barang. Dokumen ini menjadi dasar usulan anggaran.</Alert>}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <StatusRKBMN status={status} />
+          {status === 'disetujui' && <TombolCetakHP dok={{ ...dok, id }} satker={satker} />}
+        </div>
+        <TahapanRKBMN status={status} />
+        {catatanKembali && <Alert tone="rose">Dikembalikan ({catatanKembali.oleh}): {catatanKembali.catatan}</Alert>}
+        {status === 'disetujui' && <Alert tone="teal">Hasil Penelaahan telah ditandatangani Pengguna Barang dan Pengelola Barang. Dokumen ini menjadi dasar usulan anggaran{jenisRP3(jenis) ? ' dan acuan usulan pengelolaan BMN' : ''}.</Alert>}
       </div>
 
-      {jenis === 'pengadaan'
-        ? <TabelPengadaan baris={baris} setBaris={setBaris} edit={dapatEdit} />
-        : <TabelPemeliharaan baris={baris} setBaris={setBaris} edit={dapatEdit} />}
+      {jenis === 'pengadaan' && <SbskEksisting tahun={tahun} baris={baris} setBaris={setBaris} edit={dapatEdit} />}
+      <TabelJenis jenis={jenis} baris={baris} setBaris={setBaris} edit={dapatEdit} />
 
       {pesan && <Alert tone={pesan.tone}>{pesan.teks}</Alert>}
 
@@ -92,23 +99,16 @@ function Dokumen({ tahun, jenis }) {
         </div>
       )}
 
-      {status === 'reviu_apip' && (isApip || isStaff) && (
-        <Card title="Reviu APIP — Catatan Hasil Reviu (CHR)">
-          <p className="mb-3 text-sm text-slate-600">APIP mereviu kebenaran, kelengkapan, dan kepatuhan RKBMN terhadap kaidah perencanaan kebutuhan BMN.</p>
-          <Textarea value={chr} onChange={(e) => setChr(e.target.value)} placeholder="Tuliskan temuan dan rekomendasi reviu…" />
-          <div className="mt-3 flex gap-2">
-            <Button disabled={!chr} onClick={() => simpan('diajukan', { patch: { reviuApip: { catatan: chr, oleh: profil.nama, tanggal: new Date().toISOString() } }, catatanRiwayat: 'Lulus reviu APIP' })}>Nyatakan telah direviu & teruskan ke Pengelola</Button>
-            <Button variant="secondary" disabled={!chr} onClick={() => simpan('draft', { patch: { reviuApip: { catatan: chr, oleh: profil.nama, tanggal: new Date().toISOString() } }, catatanRiwayat: 'Dikembalikan APIP' })}>Kembalikan ke penyusun</Button>
-          </div>
-        </Card>
-      )}
-      {status === 'reviu_apip' && !isApip && !isStaff && <Alert tone="slate">Menunggu reviu oleh anggota yang ditunjuk sebagai APIP satker.</Alert>}
+      {dok && <PanelVerifikasi satkerId={satkerId} dok={{ ...dok, id }} pihak={pihak} />}
+      {status === 'reviu_apip' && !pihak.includes('apip') && <Alert tone="slate">Menunggu reviu oleh anggota yang ditunjuk sebagai APIP satker.</Alert>}
+      {['verif_es1', 'verif_pb'].includes(status) && !isStaff && <Alert tone="slate">Menunggu verifikasi {status === 'verif_es1' ? 'Eselon I' : 'Pengguna Barang'} (mahasiswa yang ditugaskan dosen, atau dosen).</Alert>}
+      {status === 'diajukan' && <Alert tone="slate">{dok?.penelitian?.tanggal ? 'Telah diteliti analis KPKNL; menunggu penelaahan Pengelola Barang.' : 'Menunggu penelitian analis KPKNL dan penelaahan Pengelola Barang.'}{isStaff ? ' Telaah melalui menu Penelaahan & Persetujuan.' : ''}</Alert>}
 
       {status === 'disetujui' && <Perubahan dok={dok} />}
 
       {(dok?.reviuApip || dok?.riwayat?.length) && (
         <Card title="Jejak dokumen">
-          {dok?.reviuApip && <p className="mb-2 text-sm"><span className="font-medium">CHR APIP ({dok.reviuApip.oleh}):</span> {dok.reviuApip.catatan}</p>}
+          <div className="mb-3"><JejakVerifikasi dok={dok} /></div>
           <ul className="space-y-1 text-xs text-slate-600">
             {(dok?.riwayat || []).map((r, i) => <li key={i}>{new Date(r.waktu).toLocaleString('id-ID')} — {r.oleh}: <b>{r.status}</b>{r.catatan ? ` (${r.catatan})` : ''}</li>)}
           </ul>
@@ -124,6 +124,109 @@ function Dokumen({ tahun, jenis }) {
         </Card>
       )}
     </div>
+  )
+}
+
+function TabelJenis({ jenis, ...p }) {
+  if (jenis === 'pengadaan') return <TabelPengadaan {...p} />
+  if (jenis === 'pemeliharaan') return <TabelPemeliharaan {...p} />
+  return <TabelRP3 jenis={jenis} {...p} />
+}
+
+/** RP3BMN: rencana penggunaan, pemanfaatan, pemindahtanganan, atau penghapusan per aset. */
+function TabelRP3({ jenis, baris, setBaris, edit }) {
+  const { aset } = useSatker()
+  const [lihatTidak, setLihatTidak] = useState(false)
+  const J = JENIS_RKBMN[jenis]
+  const bentukOpt = Object.entries(J.bentuk).map(([value, label]) => ({ value, label }))
+  const kandidat = aset.filter((a) => a.status !== 'dihapus').map((a) => ({ a, bisa: Object.keys(J.bentuk).some((b) => cekObjekRP3(a, jenis, b).boleh) }))
+  const dipilih = (id) => baris.find((b) => b.asetId === id)
+  const toggle = (a) => (dipilih(a.id)
+    ? setBaris(baris.filter((b) => b.asetId !== a.id))
+    : setBaris([...baris, { asetId: a.id, label: labelAset(a), kondisi: a.kondisi, bentuk: bentukAwal(a, jenis), biaya: a.nilai || '', uraian: '' }]))
+  const ubah = (id, k, v) => setBaris(baris.map((b) => (b.asetId === id ? { ...b, [k]: v } : b)))
+  const tampil = edit ? kandidat.filter((k) => k.bisa || dipilih(k.a.id) || lihatTidak) : kandidat.filter((k) => dipilih(k.a.id))
+  return (
+    <Card title={`RP3BMN — Rencana ${J.label}`} desc="Pilih BMN yang direncanakan, tentukan bentuk, dan uraikan pertimbangannya. Usulan pengelolaan berikutnya diperiksa terhadap RP3BMN yang ditetapkan."
+      actions={edit && <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={lihatTidak} onChange={(e) => setLihatTidak(e.target.checked)} /> Tampilkan aset yang tidak memenuhi syarat</label>}>
+      <Table head={['', 'Aset', 'Kondisi', 'Status penggunaan', 'Bentuk', 'Rencana / pertimbangan', { label: J.kolomNilai, right: true }, 'Validasi', 'Keputusan']}
+        empty={tampil.length ? null : edit ? 'Tidak ada BMN yang memenuhi syarat untuk rencana ini.' : 'Belum ada BMN yang direncanakan.'}
+        footer={baris.length ? <tr><Td colSpan={6}>{baris.length} BMN direncanakan</Td><Td right>{rupiah(baris.reduce((t, b) => t + (Number(b.biaya) || 0), 0))}</Td><Td colSpan={2} /></tr> : null}>
+        {tampil.map(({ a }) => {
+          const b = dipilih(a.id)
+          const cek = cekObjekRP3(a, jenis, b?.bentuk || bentukAwal(a, jenis))
+          return (
+            <tr key={a.id} className={b ? 'bg-brand-50/50' : ''}>
+              <Td><input type="checkbox" disabled={!edit || (!b && !cek.boleh)} checked={!!b} onChange={() => toggle(a)} aria-label="Pilih aset" /></Td>
+              <Td>{labelAset(a)}</Td>
+              <Td>{KONDISI[a.kondisi]}</Td>
+              <Td className="text-xs">{a.status !== 'aktif' ? a.status.replace('_', ' ') : (a.statusPenggunaan || '—').replaceAll('_', ' ')}</Td>
+              <Td>{b && <Select disabled={!edit} value={b.bentuk} onChange={(e) => ubah(a.id, 'bentuk', e.target.value)} options={bentukOpt} className="w-48" />}</Td>
+              <Td>{b && <Input disabled={!edit} value={b.uraian} onChange={(e) => ubah(a.id, 'uraian', e.target.value)} placeholder="mis. idle sejak relokasi; disewakan untuk kantin" className="w-60" />}</Td>
+              <Td>{b && <Input disabled={!edit} type="number" min="0" value={b.biaya} onChange={(e) => ubah(a.id, 'biaya', e.target.value)} className="w-36 text-right" />}</Td>
+              <Td>
+                {!cek.boleh ? <ul className="max-w-56 list-disc pl-4 text-xs text-rose-700">{cek.alasan.map((c) => <li key={c}>{c}</li>)}</ul>
+                  : cek.peringatan.length ? <ul className="max-w-56 list-disc pl-4 text-xs text-amber-700">{cek.peringatan.map((c) => <li key={c}>{c}</li>)}</ul>
+                  : <Badge tone="teal">Memenuhi</Badge>}
+              </Td>
+              <Td><Keputusan k={b?.keputusan} /></Td>
+            </tr>
+          )
+        })}
+      </Table>
+    </Card>
+  )
+}
+
+/** SBSK eksisting: jumlah dasar diisi satker, kebutuhan dibandingkan dengan BMN yang dikuasai (Daftar Barang). */
+function SbskEksisting({ tahun, baris, setBaris, edit }) {
+  const { ref, isStaff } = useAuth()
+  const { satkerId, aset } = useSatker()
+  const toast = useToast()
+  const { data: dok, loading } = useDoc(['satker', satkerId, 'sbskEksisting', String(tahun)])
+  const [dasar, setDasar] = useState({})
+  useEffect(() => { if (!loading) setDasar(dok?.dasar || {}) }, [loading, dok?.updatedAt?.seconds]) // eslint-disable-line react-hooks/exhaustive-deps
+  const hasil = useMemo(() => sbskEksisting(ref.sbsk, aset, dasar), [ref.sbsk, aset, dasar])
+  const kodeUntuk = (awalan) => daftarKode().find((k) => k.kode.startsWith(awalan))?.kode || ''
+  async function simpan() {
+    try {
+      await simpanSbskEksisting(satkerId, tahun, { dasar, hasil, digenerate: new Date().toISOString() })
+      toast.sukses('SBSK eksisting digenerate dari Daftar Barang dan disimpan.')
+    } catch (e) {
+      toast.galat(e)
+    }
+  }
+  function isiBaris() {
+    const ada = new Set(baris.map((b) => b.sbskId).filter(Boolean))
+    const baru = barisDariSbsk(hasil, kodeUntuk, uid).filter((b) => !ada.has(b.sbskId))
+    if (!baru.length) return toast.info('Tidak ada kekurangan SBSK berbasis unit yang belum masuk RKBMN.')
+    setBaris([...baris, ...baru])
+    toast.sukses(`${baru.length} baris RKBMN ditambahkan dari kekurangan SBSK. Lengkapi harga satuan & kode program.`)
+  }
+  return (
+    <Card title="SBSK eksisting" desc={`Kebutuhan menurut standar dibandingkan BMN yang dikuasai (aktif, tidak rusak berat; idle dihitung terpisah).${dok?.digenerate ? ` Digenerate ${new Date(dok.digenerate).toLocaleString('id-ID')}.` : ''}`}
+      actions={!isStaff && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={simpan}>Generate & simpan</Button>
+          {edit && <Button variant="secondary" onClick={isiBaris}><Plus size={16} /> Isi baris dari kekurangan</Button>}
+        </div>
+      )}>
+      <Table head={['Standar', 'Dasar', { label: 'Jumlah dasar', right: true }, { label: 'Kebutuhan', right: true }, { label: 'Eksisting', right: true }, { label: 'Idle', right: true }, { label: 'Rusak berat', right: true }, { label: 'Selisih', right: true }, 'Status']}>
+        {hasil.map((h) => (
+          <tr key={h.sbskId}>
+            <Td>{h.jenis}<span className="block text-xs text-slate-500">{h.standar} {h.satuan} {h.dasar}{h.kodeAwalan ? ` · kode ${h.kodeAwalan}*` : ''}</span></Td>
+            <Td className="text-xs">{h.ukur === 'luas' ? 'Σ luas bangunan' : 'jumlah NUP'}</Td>
+            <Td><Input disabled={isStaff} type="number" min="0" value={dasar[h.sbskId] ?? ''} onChange={(e) => setDasar({ ...dasar, [h.sbskId]: e.target.value })} className="w-24 text-right" /></Td>
+            <Td right>{h.kebutuhan.toLocaleString('id-ID')}</Td>
+            <Td right>{h.eksisting.toLocaleString('id-ID')}</Td>
+            <Td right>{h.idle ? <span className="text-amber-700">{h.idle.toLocaleString('id-ID')}</span> : 0}</Td>
+            <Td right>{h.rusakBerat.toLocaleString('id-ID')}</Td>
+            <Td right className={h.selisih > 0 ? 'text-amber-700' : h.selisih < 0 ? 'text-rose-700' : ''}>{h.selisih > 0 ? '+' : ''}{h.selisih.toLocaleString('id-ID')}</Td>
+            <Td><Badge tone={STATUS_SBSK[h.status][1]}>{STATUS_SBSK[h.status][0]}</Badge></Td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
   )
 }
 
@@ -267,7 +370,7 @@ function Perubahan({ dok }) {
       {!cek.boleh && p?.status !== 'diajukan' && <p className="text-sm text-slate-500">{cek.alasan.join('. ')}.</p>}
       {edit && (
         <div className="mt-2 space-y-4">
-          {dok.jenis === 'pengadaan' ? <TabelPengadaan baris={baris} setBaris={setBaris} edit /> : <TabelPemeliharaan baris={baris} setBaris={setBaris} edit />}
+          <TabelJenis jenis={dok.jenis} baris={baris} setBaris={setBaris} edit />
           {beda.length > 0 && (
             <ul className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
               {beda.map((d, i) => <li key={i}><Badge tone={{ tambah: 'teal', ubah: 'amber', hapus: 'rose' }[d.jenis]}>{d.jenis}</Badge> {d.teks}</li>)}

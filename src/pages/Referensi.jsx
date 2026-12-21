@@ -1,3 +1,4 @@
+import { PEMETAAN_SBSK_DEFAULT } from '../lib/perencanaan.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, FileUp, Plus, RotateCcw, Search, Trash2 } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
@@ -7,7 +8,7 @@ import { keCSV, parseKodefikasi } from '../lib/kodefikasi.js'
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
 import { JENIS_USULAN, REFERENSI_DEFAULT, rupiah } from '../lib/bmn.js'
 import { KEWENANGAN_DEFAULT, PEMUTUS, validasiMatriks } from '../lib/pengelolaan.js'
-import { Alert, Badge, Button, Card, Field, Input, PageHeader, Paging, Table, Td, usePaging } from '../components/ui.jsx'
+import { Alert, Badge, Button, Card, Field, Input, PageHeader, Paging, Select, Table, Td, usePaging } from '../components/ui.jsx'
 
 export default function Referensi() {
   const { ref } = useAuth()
@@ -48,15 +49,17 @@ export default function Referensi() {
         </Card>
 
         <Card title="Standar Barang dan Standar Kebutuhan (latihan)" actions={<Button variant="secondary" onClick={() => setF({ ...f, sbsk: [...f.sbsk, { id: Math.random().toString(36).slice(2, 8), jenis: '', satuan: 'unit', dasar: '', standar: 1 }] })}><Plus size={16} /> Tambah</Button>}>
-          <Alert>Angka bawaan adalah contoh untuk latihan, bukan angka regulasi. Ganti sesuai PMK SBSK yang dibahas di kelas.</Alert>
+          <Alert>Angka bawaan adalah contoh untuk latihan, bukan angka regulasi. Ganti sesuai PMK SBSK yang dibahas di kelas. Awalan kode barang dan cara ukur dipakai untuk generate SBSK eksisting di menu RKBMN.</Alert>
           <div className="mt-3">
-            <Table head={['Jenis', 'Dasar', { label: 'Standar', right: true }, 'Satuan', '']}>
+            <Table head={['Jenis', 'Dasar', { label: 'Standar', right: true }, 'Satuan', 'Awalan kode barang', 'Diukur dengan', '']}>
               {f.sbsk.map((s, i) => (
                 <tr key={s.id}>
                   <Td><Input value={s.jenis} onChange={(e) => ubahSbsk(i, 'jenis', e.target.value)} className="w-48" /></Td>
                   <Td><Input value={s.dasar} onChange={(e) => ubahSbsk(i, 'dasar', e.target.value)} className="w-36" /></Td>
                   <Td><Input type="number" step="0.1" value={s.standar} onChange={(e) => ubahSbsk(i, 'standar', e.target.value)} className="w-20 text-right" /></Td>
                   <Td><Input value={s.satuan} onChange={(e) => ubahSbsk(i, 'satuan', e.target.value)} className="w-16" /></Td>
+                  <Td><Input value={s.kodeAwalan ?? PEMETAAN_SBSK_DEFAULT[s.id]?.kodeAwalan ?? ''} onChange={(e) => ubahSbsk(i, 'kodeAwalan', e.target.value)} placeholder="mis. 3.10.01.02" className="w-36 font-mono text-xs" /></Td>
+                  <Td><Select value={s.ukur ?? PEMETAAN_SBSK_DEFAULT[s.id]?.ukur ?? 'unit'} onChange={(e) => ubahSbsk(i, 'ukur', e.target.value)} options={[{ value: 'unit', label: 'Jumlah NUP' }, { value: 'luas', label: 'Luas bangunan (KIB)' }]} className="w-40" /></Td>
                   <Td><button onClick={() => setF({ ...f, sbsk: f.sbsk.filter((_, j) => j !== i) })} className="text-slate-400 hover:text-rose-600" aria-label="Hapus"><Trash2 size={16} /></button></Td>
                 </tr>
               ))}

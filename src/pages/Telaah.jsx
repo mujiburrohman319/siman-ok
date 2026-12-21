@@ -11,6 +11,9 @@ import { useKonfirmasi, useToast } from '../components/umpan.jsx'
 import { useTugasSaya } from '../lib/tugas.js'
 import { STATUS_TIKET, lamaTiket } from '../lib/tiket.js'
 import TiketDetail, { BadgeStatusTiket } from '../components/TiketDetail.jsx'
+import { BadgeStatusRKBMN, JejakVerifikasi, PanelPenelitian, PanelVerifikasi, RingkasBaris, TahapanRKBMN } from '../components/RKBMNBerjenjang.jsx'
+import { JENIS_RKBMN, rekapKolektif, terapkanRekomendasi } from '../lib/perencanaan.js'
+import { unduhHasilPenelaahan } from '../lib/cetakHP.js'
 
 /** Antrean lintas satker: dokumen berstatus tertentu di sub-koleksi semua satker. */
 function useAntrean(koleksi, status, field = 'status') {
@@ -18,11 +21,11 @@ function useAntrean(koleksi, status, field = 'status') {
   useEffect(
     () =>
       onSnapshot(
-        query(collectionGroup(db, koleksi), where(field, '==', status)),
+        query(collectionGroup(db, koleksi), Array.isArray(status) ? where(field, 'in', status) : where(field, '==', status)),
         (s) => setData(s.docs.map((d) => ({ id: d.id, satkerId: d.ref.parent.parent.id, ...d.data() }))),
         () => setData([]),
       ),
-    [koleksi, status, field],
+    [koleksi, String(status), field],
   )
   return data
 }
@@ -32,6 +35,7 @@ export default function Telaah() {
   const rkbmn = useAntrean('rkbmn', 'diajukan')
   const usulan = useAntrean('usulan', 'diajukan')
   const perubahan = useAntrean('rkbmn', 'diajukan', 'perubahan.status')
+  const berjenjang = useAntrean('rkbmn', ['verif_es1', 'verif_pb'])
   const tiket = useTugasSaya()
   const [bukaTiket, setBukaTiket] = useState(null)
   const [buka, setBuka] = useState(null) // {tipe, item}
@@ -47,12 +51,25 @@ export default function Telaah() {
             {rkbmn.map((r) => (
               <tr key={`${r.satkerId}-${r.id}`}>
                 <Td>{label(r.satkerId)}</Td>
-                <Td>RKBMN {r.jenis} TA {r.tahun}<span className="block text-xs text-slate-500">{r.baris?.length || 0} baris</span></Td>
+                <Td>{JENIS_RKBMN[r.jenis]?.grup} {JENIS_RKBMN[r.jenis]?.label} TA {r.tahun}<span className="block text-xs text-slate-500">{r.baris?.length || 0} baris · {r.penelitian?.tanggal ? 'sudah diteliti analis' : 'belum diteliti'}</span></Td>
                 <Td><Button variant="secondary" onClick={() => setBuka({ tipe: 'rkbmn', item: r })}>Telaah</Button></Td>
               </tr>
             ))}
           </Table>
         </Card>
+        <Card title={`RKBMN dalam verifikasi berjenjang (${berjenjang.length})`} desc="Bila belum ada mahasiswa yang ditugaskan sebagai Eselon I/Pengguna Barang, dosen memverifikasi di sini.">
+          <Table head={['Satker', 'Dokumen', 'Tahap', '']} empty={berjenjang.length ? null : 'Tidak ada antrean.'}>
+            {berjenjang.map((r) => (
+              <tr key={`${r.satkerId}-${r.id}-v`}>
+                <Td>{label(r.satkerId)}</Td>
+                <Td>{JENIS_RKBMN[r.jenis]?.label} TA {r.tahun}</Td>
+                <Td><BadgeStatusRKBMN status={r.status} /></Td>
+                <Td><Button variant="secondary" onClick={() => setBuka({ tipe: 'verifikasi', item: r })}>Verifikasi</Button></Td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+        <Kolektif label={label} nama={nama} />
         <Card title={`Usulan perubahan hasil penelaahan RKBMN (${perubahan.length})`} className="xl:col-span-2">
           <Table head={['Satker', 'Dokumen', 'Alasan', '']} empty={perubahan.length ? null : 'Tidak ada antrean.'}>
             {perubahan.map((r) => (
@@ -93,7 +110,15 @@ export default function Telaah() {
       <Modal open={!!bukaTiket} onClose={() => setBukaTiket(null)} wide title={bukaTiket ? `${bukaTiket.nomor} · ${STATUS_TIKET[bukaTiket.status]?.label}` : ''}>
         {bukaTiket && <TiketDetail satkerId={bukaTiket.satkerId} tiketId={bukaTiket.id} />}
       </Modal>
-      <Modal open={!!buka} onClose={() => setBuka(null)} wide title={buka ? `${{ rkbmn: 'Penelaahan RKBMN', perubahan: 'Usulan Perubahan Hasil Penelaahan RKBMN', usulan: 'Keputusan usulan' }[buka.tipe]} — ${label(buka.item.satkerId)}` : ''}>
+      <Modal open={!!buka} onClose={() => setBuka(null)} wide title={buka ? `${{ rkbmn: 'Penelaahan RKBMN', verifikasi: 'Verifikasi RKBMN berjenjang', perubahan: 'Usulan Perubahan Hasil Penelaahan RKBMN', usulan: 'Keputusan usulan' }[buka.tipe]} — ${label(buka.item.satkerId)}` : ''}>
+        {buka?.tipe === 'verifikasi' && (
+          <div className="space-y-4">
+            <TahapanRKBMN status={buka.item.status} />
+            <RingkasBaris dok={buka.item} />
+            <JejakVerifikasi dok={buka.item} />
+            <PanelVerifikasi satkerId={buka.item.satkerId} dok={buka.item} pihak={['eselon1', 'pengguna_barang']} />
+          </div>
+        )}
         {buka?.tipe === 'rkbmn' && <PanelRKBMN r={buka.item} satker={nama(buka.item.satkerId)} selesai={() => setBuka(null)} />}
         {buka?.tipe === 'perubahan' && <PanelPerubahan r={buka.item} selesai={() => setBuka(null)} />}
         {buka?.tipe === 'usulan' && <PanelUsulan u={buka.item} satker={nama(buka.item.satkerId)} selesai={() => setBuka(null)} />}
@@ -102,10 +127,49 @@ export default function Telaah() {
   )
 }
 
+/** Penelaahan kolektif: semua RKBMN/RP3BMN satu tahun & jenis ditelaah bersama, dengan rekap dan cetakan kolektif. */
+function Kolektif({ label, nama }) {
+  const { profil } = useAuth()
+  const toast = useToast()
+  const semua = useAntrean('rkbmn', ['diajukan', 'disetujui'])
+  const grup = [...new Set(semua.map((d) => `${d.tahun}|${d.jenis}`))].sort().reverse()
+  const [pilih, setPilih] = useState('')
+  const aktif = pilih || grup[0] || ''
+  const [tahun, jenis] = aktif.split('|')
+  const daftar = semua.filter((d) => `${d.tahun}|${d.jenis}` === aktif).sort((a, b) => label(a.satkerId).localeCompare(label(b.satkerId)))
+  const rk = rekapKolektif(daftar)
+  return (
+    <Card title="Penelaahan kolektif" desc="Rekap seluruh satker untuk satu tahun anggaran dan jenis rencana (menunggu telaah dan sudah ditetapkan)." className="xl:col-span-2"
+      actions={grup.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <Select value={aktif} onChange={(e) => setPilih(e.target.value)} options={grup.map((g) => { const [t, j] = g.split('|'); return { value: g, label: `${JENIS_RKBMN[j]?.label || j} TA ${t}` } })} className="w-56" />
+          <Button variant="secondary" disabled={!daftar.length} onClick={() => unduhHasilPenelaahan(daftar.map((d) => ({ satker: nama(d.satkerId), dok: d })), { tahun, jenis, penelaah: profil.nama }).catch((e) => toast.galat(e))}>Cetak HP kolektif</Button>
+        </div>
+      )}>
+      <Table head={['Satker', 'Status', 'Penelitian', { label: 'Baris', right: true }, { label: 'Nilai usulan', right: true }, { label: 'Nilai disetujui', right: true }]}
+        empty={daftar.length ? null : 'Belum ada RKBMN yang sampai ke Pengelola Barang.'}
+        footer={daftar.length ? <tr><Td colSpan={3}>Jumlah ({rk.diteliti}/{daftar.length} diteliti)</Td><Td right>{rk.total.baris}</Td><Td right>{rupiah(rk.total.usulan)}</Td><Td right>{rupiah(rk.total.disetujui)}</Td></tr> : null}>
+        {rk.rows.map((r) => (
+          <tr key={r.satkerId}>
+            <Td>{label(r.satkerId)}</Td>
+            <Td><BadgeStatusRKBMN status={r.status} /></Td>
+            <Td>{r.diteliti ? <Badge tone="teal">Diteliti</Badge> : <Badge>Belum</Badge>}</Td>
+            <Td right>{r.jumlahBaris}</Td>
+            <Td right>{rupiah(r.nilaiUsulan)}</Td>
+            <Td right>{r.status === 'disetujui' ? rupiah(r.nilaiDisetujui) : '—'}</Td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
+  )
+}
+
 function PanelRKBMN({ r, satker, selesai }) {
   const { profil } = useAuth()
-  const [baris, setBaris] = useState(r.baris || [])
+  const [baris, setBaris] = useState(() => terapkanRekomendasi(r.baris || [], r.penelitian?.rekomendasi))
   const [catatan, setCatatan] = useState('')
+  const rp3 = r.jenis !== 'pengadaan'
+  const bentuk = JENIS_RKBMN[r.jenis]?.bentuk || {}
   const [err, setErr] = useState('')
   const toast = useToast()
   const konfirmasi = useKonfirmasi()
@@ -141,11 +205,16 @@ function PanelRKBMN({ r, satker, selesai }) {
 
   return (
     <div className="space-y-4">
-      {r.reviuApip && <Alert tone="slate"><b>CHR APIP ({r.reviuApip.oleh}):</b> {r.reviuApip.catatan}</Alert>}
-      <Table head={r.jenis === 'pengadaan' ? ['Uraian', { label: 'Kebutuhan', right: true }, { label: 'Tersedia', right: true }, { label: 'Usulan', right: true }, 'Validasi', 'Keputusan'] : ['Aset', 'Uraian', { label: 'Biaya', right: true }, 'Keputusan']}>
+      <TahapanRKBMN status={r.status} />
+      <JejakVerifikasi dok={r} />
+      {r.penelitian?.tanggal
+        ? <details className="rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer text-sm font-medium text-slate-700">Kertas kerja penelitian analis KPKNL{r.penelitian.kekurangan?.length ? ` · ${r.penelitian.kekurangan.length} butir belum terpenuhi` : ''}</summary><div className="mt-3"><PanelPenelitian satkerId={r.satkerId} dok={r} ubah={false} /></div></details>
+        : <Alert>Belum diteliti analis KPKNL. Anda tetap dapat menelaah langsung.</Alert>}
+      {Object.keys(r.penelitian?.rekomendasi || {}).length > 0 && <p className="text-xs text-slate-500">Keputusan baris yang kosong diisi awal dari rekomendasi analis; ubah bila perlu.</p>}
+      <Table head={!rp3 ? ['Uraian', { label: 'Kebutuhan', right: true }, { label: 'Tersedia', right: true }, { label: 'Usulan', right: true }, 'Validasi', 'Keputusan'] : ['Aset', 'Uraian', { label: JENIS_RKBMN[r.jenis]?.kolomNilai || 'Nilai', right: true }, 'Keputusan']}>
         {baris.map((b, i) => (
           <tr key={b.id || b.asetId}>
-            {r.jenis === 'pengadaan' ? (
+            {!rp3 ? (
               <>
                 <Td>{b.uraian}<span className="block text-xs text-slate-500">{b.kodeProgram}</span></Td>
                 <Td right>{b.kebutuhanSBSK}</Td>
@@ -156,14 +225,14 @@ function PanelRKBMN({ r, satker, selesai }) {
             ) : (
               <>
                 <Td className="text-xs">{b.label}</Td>
-                <Td>{b.uraian}</Td>
+                <Td className="max-w-xs whitespace-normal">{b.bentuk && <Badge tone="blue">{bentuk[b.bentuk] || b.bentuk}</Badge>} {b.uraian}</Td>
                 <Td right>{rupiah(b.biaya)}</Td>
               </>
             )}
             <Td>
               <div className="flex flex-col gap-1">
                 <Select value={b.keputusan?.status || ''} onChange={(e) => ubah(i, { status: e.target.value })} placeholder="—" options={[{ value: 'setuju', label: 'Setuju' }, { value: 'ubah', label: 'Setuju dengan perubahan' }, { value: 'tolak', label: 'Tolak' }]} className="w-48" />
-                {b.keputusan?.status === 'ubah' && <Input type="number" min="0" placeholder={r.jenis === 'pengadaan' ? 'jumlah disetujui' : 'biaya disetujui'} value={b.keputusan?.jumlah || ''} onChange={(e) => ubah(i, { jumlah: e.target.value })} className="w-48" />}
+                {b.keputusan?.status === 'ubah' && <Input type="number" min="0" placeholder={!rp3 ? 'jumlah disetujui' : 'nilai disetujui'} value={b.keputusan?.jumlah || ''} onChange={(e) => ubah(i, { jumlah: e.target.value })} className="w-48" />}
                 <Input placeholder="catatan" value={b.keputusan?.catatan || ''} onChange={(e) => ubah(i, { catatan: e.target.value })} className="w-48" />
               </div>
             </Td>

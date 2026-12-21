@@ -1,3 +1,4 @@
+import { cekRP3Usulan } from '../lib/perencanaan.js'
 import { useState } from 'react'
 import { orderBy, where } from 'firebase/firestore'
 import { lamaTiket, PERAN_TIKET, STATUS_TIKET } from '../lib/tiket.js'
@@ -57,6 +58,8 @@ function FormUsulan() {
   const nilaiBuku = terpilih.reduce((s, a) => s + hitungPenyusutan(a, new Date()).nilaiBuku, 0)
   const nilaiPerolehan = terpilih.reduce((s, a) => s + (Number(a.nilai) || 0), 0)
   const pemutus = pemutusUsulan(f.jenis, nilaiPerolehan, ref.kewenangan)
+  const rkbmn = useCollection(['satker', satkerId, 'rkbmn']).data
+  const rp3 = cekRP3Usulan(rkbmn, f.jenis, f.asetIds)
 
   async function kirim(e) {
     e.preventDefault()
@@ -112,6 +115,9 @@ function FormUsulan() {
             <p>Kesimpulan batasan kewenangan: diputus oleh <b>{pemutus.label}</b> <span className="text-xs text-slate-500">(matriks latihan; nilai perolehan {rupiah(nilaiPerolehan)})</span></p>
           </div>
         )}
+        {rp3.relevan && terpilih.length > 0 && (rp3.belum.length
+          ? <Alert>Belum tercantum dalam RP3BMN {rp3.jenis} yang ditetapkan: {aset.filter((a) => rp3.belum.includes(a.id)).map((a) => `${a.namaBarang} NUP ${a.nup}`).join(', ')}. Usulan tetap dapat diajukan, tetapi penelaah akan mempertanyakan perencanaannya.</Alert>
+          : <Alert tone="teal">Seluruh aset tercantum dalam RP3BMN {rp3.jenis} yang telah ditetapkan.</Alert>)}
         {PEMANFAATAN.includes(f.jenis) && (
           <div className="grid grid-cols-2 gap-3">
             <Field label="Mitra / pihak lain"><Input required value={f.mitra} onChange={(e) => set('mitra', e.target.value)} /></Field>

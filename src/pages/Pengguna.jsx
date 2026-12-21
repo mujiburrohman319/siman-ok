@@ -100,6 +100,8 @@ export default function Pengguna() {
                     {s?.apipUids?.includes(u.id) && <Badge tone="amber">APIP</Badge>}
                     {s?.kpbUids?.includes(u.id) && <Badge tone="teal">KPB</Badge>}
                     {penugasan[u.id]?.satkerTugas?.length > 0 && <Badge tone="blue">Analis KPKNL: {penugasan[u.id].satkerTugas.map((x) => st(x)?.kode || '?').join(', ')}</Badge>}
+                    {penugasan[u.id]?.eselon1?.length > 0 && <Badge tone="violet">Eselon I: {penugasan[u.id].eselon1.map((x) => st(x)?.kode || '?').join(', ')}</Badge>}
+                    {penugasan[u.id]?.penggunaBarang?.length > 0 && <Badge tone="violet">Pengguna Barang: {penugasan[u.id].penggunaBarang.map((x) => st(x)?.kode || '?').join(', ')}</Badge>}
                   </div>
                 </Td>
                 <Td>{s ? <>{namaKelas(u.kelasId) || '—'}<span className="block text-xs text-slate-500">{s.kode} · {s.nama}</span></> : <span className="text-xs text-slate-400">{staf(u) ? '—' : 'Belum ditempatkan'}</span>}</Td>
@@ -107,7 +109,7 @@ export default function Pengguna() {
                 <Td>
                   <div className="flex flex-wrap justify-end gap-1">
                     {!staf(u) && <Button size="sm" variant="ghost" onClick={() => setPindah(u)}><ArrowRightLeft size={14} /> Satker</Button>}
-                    {!staf(u) && <Button size="sm" variant="ghost" disabled={!u.kelasId} title={u.kelasId ? '' : 'Tempatkan di satker terlebih dahulu'} onClick={() => setAnalis(u)}><Briefcase size={14} /> Analis</Button>}
+                    {!staf(u) && <Button size="sm" variant="ghost" disabled={!u.kelasId} title={u.kelasId ? '' : 'Tempatkan di satker terlebih dahulu'} onClick={() => setAnalis(u)}><Briefcase size={14} /> Penugasan</Button>}
                     {staf(u)
                       ? !awal && !saya && <Button size="sm" variant="ghost" onClick={() => gantiPeran(u, 'kpb')}>Jadikan mahasiswa</Button>
                       : <Button size="sm" variant="secondary" onClick={() => gantiPeran(u, 'pengelola')}>Jadikan dosen</Button>}
@@ -120,8 +122,8 @@ export default function Pengguna() {
         <Paging {...paging} />
         <p className="mt-3 text-xs text-slate-400">Dosen awal ditetapkan di <code>src/lib/akses.js</code> dan <code>firestore.rules</code>, aktif setelah emailnya terverifikasi, dan tidak dapat diturunkan dari panel ini. Menghapus akun Authentication memerlukan Firebase Console.</p>
       </Card>
-      <Modal open={!!analis} onClose={() => setAnalis(null)} title={analis ? `Analis KPKNL — ${analis.nama}` : ''}>
-        {analis && <FormAnalis u={analis} satker={satker} awal={penugasan[analis.id]?.satkerTugas || []} selesai={() => setAnalis(null)} />}
+      <Modal open={!!analis} onClose={() => setAnalis(null)} title={analis ? `Penugasan — ${analis.nama}` : ''}>
+        {analis && <FormAnalis u={analis} satker={satker} awal={penugasan[analis.id] || {}} selesai={() => setAnalis(null)} />}
       </Modal>
       <Modal open={!!pindah} onClose={() => setPindah(null)} title={pindah ? `Penempatan satker — ${pindah.nama}` : ''}>
         {pindah && <FormPindah u={pindah} satker={satker} kelas={kelas} selesai={() => setPindah(null)} />}
@@ -161,16 +163,23 @@ function FormPindah({ u, satker, kelas, selesai }) {
   )
 }
 
-/** Tugaskan mahasiswa sebagai Analis KPKNL untuk satker lain di kelasnya (tidak untuk satkernya sendiri). */
+const PERAN_PENUGASAN = [
+  ['satkerTugas', 'Analis KPKNL', 'Meneliti tiket usulan pengelolaan (setelah disposisi Koordinator) dan RKBMN yang diajukan ke Pengelola Barang.'],
+  ['eselon1', 'Verifikator Eselon I', 'Memverifikasi RKBMN/RP3BMN satker setelah reviu APIP.'],
+  ['penggunaBarang', 'Verifikator Pengguna Barang', 'Memverifikasi RKBMN/RP3BMN setelah Eselon I dan mengajukannya ke Pengelola Barang.'],
+]
+
+/** Tugaskan mahasiswa untuk satker lain di kelasnya (tidak untuk satkernya sendiri): analis KPKNL dan verifikator RKBMN berjenjang. */
 function FormAnalis({ u, satker, awal, selesai }) {
   const toast = useToast()
-  const [pilih, setPilih] = useState(awal)
+  const [pilih, setPilih] = useState({ satkerTugas: awal.satkerTugas || [], eselon1: awal.eselon1 || [], penggunaBarang: awal.penggunaBarang || [] })
   const opsi = satker.filter((s) => s.kelasId === u.kelasId && s.id !== u.satkerId).sort((a, b) => a.kode.localeCompare(b.kode))
-  const toggle = (id) => setPilih(pilih.includes(id) ? pilih.filter((x) => x !== id) : [...pilih, id])
+  const toggle = (f, id) => setPilih({ ...pilih, [f]: pilih[f].includes(id) ? pilih[f].filter((x) => x !== id) : [...pilih[f], id] })
   async function simpan() {
     try {
-      await simpanPenugasan(u.kelasId, u.id, { nama: u.nama, satkerTugas: pilih })
-      toast.sukses(pilih.length ? `${u.nama} menjadi analis KPKNL untuk ${pilih.length} satker.` : `Penugasan analis ${u.nama} dicabut.`)
+      await simpanPenugasan(u.kelasId, u.id, { nama: u.nama, ...pilih })
+      const n = pilih.satkerTugas.length + pilih.eselon1.length + pilih.penggunaBarang.length
+      toast.sukses(n ? `Penugasan ${u.nama} disimpan.` : `Seluruh penugasan ${u.nama} dicabut.`)
       selesai()
     } catch (e) {
       toast.galat(e)
@@ -178,12 +187,19 @@ function FormAnalis({ u, satker, awal, selesai }) {
   }
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-600">Analis meneliti tiket usulan dari satker yang dipilih setelah didisposisikan Koordinator. Satker milik mahasiswa sendiri tidak dapat dipilih.</p>
-      <div className="space-y-1.5">
-        {opsi.length ? opsi.map((s) => (
-          <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pilih.includes(s.id)} onChange={() => toggle(s.id)} /> {s.kode} · {s.nama}</label>
-        )) : <p className="text-sm text-slate-500">Tidak ada satker lain di kelas ini.</p>}
-      </div>
+      <p className="text-sm text-slate-600">Satker milik mahasiswa sendiri tidak dapat dipilih. Bila tidak ada verifikator yang ditugaskan, dosen memverifikasi di menu Penelaahan & Persetujuan.</p>
+      {!opsi.length && <p className="text-sm text-slate-500">Tidak ada satker lain di kelas ini.</p>}
+      {opsi.length > 0 && PERAN_PENUGASAN.map(([f, judul, ket]) => (
+        <fieldset key={f} className="rounded-xl border border-slate-200 p-3">
+          <legend className="px-1 text-sm font-semibold text-slate-700">{judul}</legend>
+          <p className="mb-2 text-xs text-slate-500">{ket}</p>
+          <div className="space-y-1.5">
+            {opsi.map((s) => (
+              <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pilih[f].includes(s.id)} onChange={() => toggle(f, s.id)} /> {s.kode} · {s.nama}</label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
       <div className="flex gap-2">
         <Button onClick={simpan}>Simpan penugasan</Button>
         <Button variant="ghost" onClick={selesai}>Batal</Button>
