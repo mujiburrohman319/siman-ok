@@ -5,7 +5,8 @@ import { hapusKodefikasi, simpanKodefikasi, simpanReferensi } from '../lib/db.js
 import { KODE_BARANG, daftarKode } from '../data/kodeBarang.js'
 import { keCSV, parseKodefikasi } from '../lib/kodefikasi.js'
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
-import { REFERENSI_DEFAULT, rupiah } from '../lib/bmn.js'
+import { JENIS_USULAN, REFERENSI_DEFAULT, rupiah } from '../lib/bmn.js'
+import { KEWENANGAN_DEFAULT, PEMUTUS, validasiMatriks } from '../lib/pengelolaan.js'
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Paging, Table, Td, usePaging } from '../components/ui.jsx'
 
 export default function Referensi() {
@@ -17,7 +18,9 @@ export default function Referensi() {
   const ubahSbsk = (i, k, v) => setF({ ...f, sbsk: f.sbsk.map((s, j) => (j === i ? { ...s, [k]: k === 'standar' ? Number(v) : v } : s)) })
 
   async function simpan() {
-    await simpanReferensi({ batasKapitalisasi: f.batasKapitalisasi, batasPemeliharaan: Number(f.batasPemeliharaan), sbsk: f.sbsk, tahunAnggaran: f.tahunAnggaran ? Number(f.tahunAnggaran) : null })
+    const galat = f.kewenangan ? validasiMatriks(f.kewenangan) : []
+    if (galat.length) return setPesan(`Matriks kewenangan belum sah: ${galat.join('; ')}`)
+    await simpanReferensi({ kewenangan: f.kewenangan || null, batasKapitalisasi: f.batasKapitalisasi, batasPemeliharaan: Number(f.batasPemeliharaan), sbsk: f.sbsk, tahunAnggaran: f.tahunAnggaran ? Number(f.tahunAnggaran) : null })
     setPesan('Referensi tersimpan dan langsung berlaku untuk semua satker.')
   }
 
@@ -60,6 +63,8 @@ export default function Referensi() {
             </Table>
           </div>
         </Card>
+
+        <Kewenangan f={f} setF={setF} />
 
         <Kodefikasi />
       </div>
@@ -157,6 +162,50 @@ function Kodefikasi() {
         {paging.isi.map((k) => <tr key={k.kode}><Td className="font-mono text-xs">{k.kode}</Td><Td>{k.uraian}</Td><Td>{k.kib || '—'}</Td><Td right>{k.masaManfaat ? `${k.masaManfaat} th` : '—'}</Td></tr>)}
       </Table>
       <Paging {...paging} />
+    </Card>
+  )
+}
+
+/** Matriks kewenangan (latihan): jenis/grup usulan × rentang nilai perolehan → pejabat yang memutus. */
+function Kewenangan({ f, setF }) {
+  const rows = f.kewenangan || KEWENANGAN_DEFAULT
+  const ubah = (i, k, v) => setF({ ...f, kewenangan: rows.map((r, j) => (j === i ? { ...r, [k]: k.startsWith('nilai') ? (v === '' ? null : Number(v)) : v } : r)) })
+  const grup = [...new Set(Object.values(JENIS_USULAN).map((j) => j.grup))]
+  return (
+    <Card
+      title="Matriks kewenangan (latihan)"
+      className="lg:col-span-2"
+      actions={
+        <div className="flex gap-2">
+          {f.kewenangan && <Button variant="ghost" onClick={() => setF({ ...f, kewenangan: null })}><RotateCcw size={15} /> Bawaan</Button>}
+          <Button variant="secondary" onClick={() => setF({ ...f, kewenangan: [...rows, { jenis: 'Penghapusan', nilaiMin: 0, nilaiMaks: null, pemutus: 'kpknl' }] })}><Plus size={16} /> Tambah</Button>
+        </div>
+      }
+    >
+      <Alert>Menentukan kesimpulan batasan kewenangan pada permohonan pengelolaan. Baris jenis tertentu didahulukan dari baris grup; rentang nilai perolehan [minimum, maksimum). Angka bawaan adalah contoh latihan, bukan angka regulasi.</Alert>
+      <div className="mt-3">
+        <Table head={['Jenis / grup', { label: 'Nilai min (Rp)', right: true }, { label: 'Nilai maks (Rp)', right: true }, 'Pemutus', '']}>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <Td>
+                <select value={r.jenis} onChange={(e) => ubah(i, 'jenis', e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+                  <optgroup label="Grup">{grup.map((g) => <option key={g} value={g}>{g} (semua)</option>)}</optgroup>
+                  <optgroup label="Jenis">{Object.entries(JENIS_USULAN).map(([k, j]) => <option key={k} value={k}>{j.nama}</option>)}</optgroup>
+                </select>
+              </Td>
+              <Td><Input type="number" min="0" value={r.nilaiMin ?? 0} onChange={(e) => ubah(i, 'nilaiMin', e.target.value)} className="w-40 text-right" /></Td>
+              <Td><Input type="number" min="0" placeholder="tanpa batas" value={r.nilaiMaks ?? ''} onChange={(e) => ubah(i, 'nilaiMaks', e.target.value)} className="w-40 text-right" /></Td>
+              <Td>
+                <select value={r.pemutus} onChange={(e) => ubah(i, 'pemutus', e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+                  {Object.entries(PEMUTUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </Td>
+              <Td><button onClick={() => setF({ ...f, kewenangan: rows.filter((_, j) => j !== i) })} className="text-slate-400 hover:text-rose-600" aria-label="Hapus"><Trash2 size={16} /></button></Td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">{f.kewenangan ? 'Matriks disesuaikan dosen.' : 'Memakai matriks bawaan.'} Klik "Simpan referensi" untuk memberlakukan; tiket yang sudah dibuat tetap memakai kesimpulan saat permohonan disusun.</p>
     </Card>
   )
 }

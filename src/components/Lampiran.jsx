@@ -7,11 +7,14 @@ import { useCollection } from '../lib/hooks.js'
 import { ambilLampiran, hapusLampiran, unggahLampiran } from '../lib/db.js'
 import { TIPE_DIIZINKAN, base64KeBlob, bacaBase64, formatUkuran, kompresGambar, validasiBerkas } from '../lib/lampiran.js'
 import { tanggalID } from '../lib/bmn.js'
-import { Button } from './ui.jsx'
+import { Button, inputCls } from './ui.jsx'
 import { useKonfirmasi, useToast } from './umpan.jsx'
 
-/** Daftar + unggah lampiran untuk satu aset atau transaksi. induk = {tipe: 'aset'|'transaksi', id} */
-export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOverride }) {
+/**
+ * Daftar + unggah lampiran untuk satu aset, transaksi, atau tiket. induk = {tipe: 'aset'|'transaksi'|'tiket', id}.
+ * jenisDokumen = pilihan jenis dokumen (tiket); dokumen tiket hanya PDF.
+ */
+export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOverride, jenisDokumen = null }) {
   const { user, isStaff } = useAuth()
   const aktif = useSatker()
   const satkerId = satkerIdOverride || aktif.satkerId
@@ -20,6 +23,9 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
   const input = useRef(null)
   const { data } = useCollection(['satker', satkerId, 'lampiran'], [where('induk.id', '==', induk.id)], [induk.id])
   const [proses, setProses] = useState('')
+  const [jenis, setJenis] = useState('')
+  const hanyaPdf = induk.tipe === 'tiket'
+  const jenisAktif = jenisDokumen?.includes(jenis) ? jenis : jenisDokumen?.[0] || null
 
   async function pilih(e) {
     const files = [...e.target.files]
@@ -28,9 +34,9 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
       setProses(`Mengunggah ${asli.name}…`)
       try {
         const file = await kompresGambar(asli)
-        const salah = validasiBerkas(file)
+        const salah = hanyaPdf && file.type !== 'application/pdf' ? 'Dokumen tiket harus berformat PDF.' : validasiBerkas(file)
         if (salah) { toast.galat(`${asli.name}: ${salah}`); continue }
-        await unggahLampiran({ satkerId, induk, nama: asli.name, tipe: file.type, ukuran: file.size, base64: await bacaBase64(file), uid: user.uid })
+        await unggahLampiran({ satkerId, induk, nama: asli.name, tipe: file.type, ukuran: file.size, base64: await bacaBase64(file), uid: user.uid, jenisDokumen: jenisAktif })
         toast.sukses(`${asli.name} terunggah${file.size < asli.size ? ` (dikompres ke ${formatUkuran(file.size)})` : ''}.`)
       } catch (err) {
         toast.galat(err)
@@ -65,8 +71,15 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
         <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Paperclip size={15} /> {judul || (induk.tipe === 'aset' ? 'Foto & dokumen aset' : induk.tipe === 'tiket' ? 'Dokumen tiket' : 'Dokumen sumber')} ({data.length})</h4>
         {bolehUnggah && (
           <>
-            <input ref={input} type="file" multiple accept={Object.keys(TIPE_DIIZINKAN).join(',')} className="hidden" onChange={pilih} />
-            <Button size="sm" variant="secondary" disabled={!!proses} onClick={() => input.current?.click()}><Upload size={14} /> Unggah</Button>
+            <input ref={input} type="file" multiple accept={hanyaPdf ? 'application/pdf' : Object.keys(TIPE_DIIZINKAN).join(',')} className="hidden" onChange={pilih} />
+            <div className="flex items-center gap-2">
+              {jenisDokumen && (
+                <select aria-label="Jenis dokumen" value={jenisAktif} onChange={(e) => setJenis(e.target.value)} className={`${inputCls} max-w-56 py-1.5 text-xs`}>
+                  {jenisDokumen.map((j) => <option key={j}>{j}</option>)}
+                </select>
+              )}
+              <Button size="sm" variant="secondary" disabled={!!proses} onClick={() => input.current?.click()}><Upload size={14} /> Unggah</Button>
+            </div>
           </>
         )}
       </div>
@@ -81,6 +94,7 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
                 <Ikon size={18} className="shrink-0 text-slate-400" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-slate-800">{l.nama}</p>
+                  {l.jenisDokumen && <p className="text-xs font-medium text-brand-700">{l.jenisDokumen}</p>}
                   <p className="text-xs text-slate-500">{TIPE_DIIZINKAN[l.tipe]} · {formatUkuran(l.ukuran)}{l.createdAt ? ` · ${tanggalID(l.createdAt.toDate())}` : ''}</p>
                 </div>
                 <Button size="sm" variant="ghost" onClick={() => lihat(l)} aria-label={`Lihat ${l.nama}`}><Eye size={15} /></Button>
@@ -91,7 +105,7 @@ export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOve
         </ul>
       ) : (
         <p className="rounded-xl border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
-          Belum ada lampiran. {bolehUnggah && 'JPG, PNG, WEBP, atau PDF, maks. 2 MB; foto dikompres otomatis.'}
+          Belum ada lampiran. {bolehUnggah && (hanyaPdf ? 'Pilih jenis dokumen, lalu unggah PDF maks. 2 MB.' : 'JPG, PNG, WEBP, atau PDF, maks. 2 MB; foto dikompres otomatis.')}
         </p>
       )}
       {induk.tipe !== 'aset' && bolehUnggah && <p className="mt-1.5 text-xs text-slate-400">Dokumen ini tidak dapat dihapus karena bagian dari jejak audit.</p>}

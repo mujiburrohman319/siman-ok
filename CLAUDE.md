@@ -45,13 +45,15 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/lampiran.js` | Validasi & pemotongan berkas lampiran (base64 di Firestore). |
 | `src/lib/ekspor.js` | Penulis .xlsx (fflate) dan PDF (jsPDF, dimuat saat dibutuhkan). Dipakai lewat `<TombolEkspor>`. |
 | `src/lib/tiket.js` | Mesin tiket ala SIMAN: status bernomor (1.1 Draf Satker … 9.x akhir), peran (operator, KPB, koordinator, analis), aksi + transisi, nomor tiket `PGL-{kodeSatker}-{tahun}-{urut}`. Daftar transisi wajib sama dengan `TRANSISI_TIKET()` di rules (dijaga `tests/tiket.test.js`). |
+| `src/lib/pengelolaan.js` | Pengelolaan tiga tahap: matriks kewenangan (`pemutusUsulan`, latihan, dapat diedit di Referensi), dokumen wajib per tahap, langkah tindak lanjut per jenis, syarat aksi tiket, billing/NTPN/jadwal PNBP simulasi, lelang, jangka waktu SK, validasi SK & ralat. |
+| `src/lib/cetakSK.js` | Cetak SK persetujuan (PDF, simulasi) + lampiran daftar aset. |
 | `src/lib/tugas.js` | `useTugasSaya()`: tiket yang menunggu tindakan pengguna (satker sendiri, analis, koordinator). |
 | `src/lib/db.js` | Penulisan Firestore. `catatTransaksi()`/`catatMutasiPersediaan()` memakai `runTransaction` agar data induk dan bukunya selalu konsisten. |
 | `src/lib/akses.js` | Peran, daftar dosen awal (`DOSEN_AWAL`), sinkron profil setelah verifikasi email, aturan ubah peran. |
 | `src/lib/auth.jsx` | Login, verifikasi email, profil `users/{uid}`, peran, referensi aktif (`referensi/config` digabung dengan `REFERENSI_DEFAULT`). |
 | `src/lib/satker.jsx` | Satker aktif (mahasiswa: miliknya; dosen: dipilih di header) + langganan realtime aset & transaksi. |
 | `src/data/kodeBarang.js` | Kodefikasi barang **contoh** + registri kodefikasi aktif (hasil impor CSV). Pakai `cariKode()`/`daftarKode()`, jangan `KODE_BARANG` langsung. |
-| `src/components/TiketDetail.jsx` | Detail tiket: info, aset, dokumen, tombol aksi sesuai peran, form catatan wajib, log status. |
+| `src/components/TiketDetail.jsx` | Detail tiket: tahapan, info + pemutus, panel SK, dokumen wajib per tahap, tindak lanjut berurutan, aksi sesuai peran (diblokir bila syarat belum lengkap), log status. |
 | `src/components/ui.jsx`, `umpan.jsx` | Komponen dasar (Card, Table, Tabs, Paging, TombolEkspor…), toast `useToast()`, dialog `useKonfirmasi()`. Aksi yang tidak dapat dibatalkan wajib dikonfirmasi. |
 | `src/data/kib.js` | Field KIB per jenis. |
 | `src/pages/*` | Dashboard, Skenario (soal/penilaian), Aset/KIB, Transaksi (Buku Barang), Persediaan, Inventarisasi, Laporan (LBKP, Neraca BMN, DBKP, Intra/Ekstra, DBR, RB/Hilang, PNBP), Rekonsiliasi, Wasdal, RKBMN, Usulan, Telaah (dosen), Tugas Saya, Kelas, Pengguna (dosen), Referensi. Halaman dimuat per bagian (`React.lazy` di `App.jsx`). |
@@ -63,17 +65,20 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 users/{uid}            nama, nim, email, role: kpb|pengelola|admin, kelasId, satkerId, emailTerverifikasi
 kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
   penugasan/{uid}      peran ['analis_kpknl'], satkerTugas[satkerId], nama   (diatur dosen di menu Pengguna)
-referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[], tahunAnggaran
+referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[], tahunAnggaran, kewenangan[]|null
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
 skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
   kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}}  (dosen saja)
   nilai/{satkerId}     total, huruf, rubrik[], langkah[], manual{}, catatan, terbit
 satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids[uid] (kosong = semua anggota KPB)
   tiket/{id}           nomor, modul pengelolaan, jenis, judul, asetIds[], data{}, status, posisi, statusSejak,
-                       logTerakhir, analisUid, analisNama, keputusan{nomorSK,tanggal}, dibuatOleh
+                       logTerakhir, analisUid, analisNama, keputusan{nomorSK,tanggal,pemutus,skId,jangkaWaktu},
+                       tindakLanjut{kodeLangkah:{selesai,...}}, data{nilaiPerolehan, pemutus, rincianAset[]...}, dibuatOleh
     log/{id}           aksi, dari, ke, uid, nama, peran, catatan (wajib kecuali 'buat'), waktu   (tidak dapat diubah)
   penomoran/{modul-tahun} n (hanya naik 1)
   asetKunci/{asetId}   tiketId, nomor  (aset dikunci selama tiket belum final)
+  sk/{id}              nomor, tanggal, jenis, asetIds[], pemutus, jangkaWaktu{mulai,bulan,selesai}, tiketId|lama:true, ralat[]
+                       (diterbitkan dosen saat menyetujui; satker hanya merekam SK lama)
   aset/{id}            kodeBarang, nup, namaBarang, merk, nilai, tglPerolehan, kondisi B|RR|RB,
                        status aktif|rusak_berat|hilang|dihentikan|dihapus, statusPenggunaan, trxTerakhir,
                        pemanfaatan{}, intrakomptabel, bersejarah, lokasiRuang, kib{}
@@ -82,12 +87,12 @@ satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids
                        perubahan{status draft|diajukan|disetujui|ditolak, alasan, baris[], telaah}, revisi, riwayatRevisi[]
   usulan/{id}          jenis, asetIds[], status diajukan|disetujui|ditolak, nomorSK
   inventarisasi/{id}   jenis sensus|opname_kdp, hasil{asetId:{ditemukan,kondisi}}, status
-  pnbp/{id}            sumber, nilai, nomorSK
+  pnbp/{id}            sumber, nilai, nomorSK, kodeBilling, ntpn, tiketId
   persediaan/{id}      kode, nama, satuan, saldoQty, lapisan[{tanggal,qty,harga}] (FIFO), tglTerakhir, mutasiTerakhir
   mutasiPersediaan/{id} jenis, arah masuk|keluar, tanggal, barangId, qty, nilai, rincian[] FIFO, dokumen, dibuatOleh  (tidak dapat diubah)
   sakti/{id}           tanggal, akunBelanja, akun, uraian, nilai, nomorSP2D   (diisi dosen)
   rekonsiliasi/{periode} penjelasan{akun: teks}, status draft|final, ringkasan[]
-  lampiran/{id}        induk{tipe aset|transaksi, id}, nama, tipe, ukuran ≤2 MB, jumlahPotong, dibuatOleh
+  lampiran/{id}        induk{tipe aset|transaksi|tiket, id}, jenisDokumen, nama, tipe (tiket: PDF saja), ukuran ≤2 MB, jumlahPotong, dibuatOleh
     potong/{i}         data (base64 ≤950.000 karakter)
 ```
 
@@ -113,6 +118,8 @@ dengan field `kelasId` agar aturan keamanan dan query lebih sederhana.
 8. Status tiket hanya berubah lewat `jalankanAksiTiket()`/`setujuiTiketPengelolaan()`: satu batch tiket + log baru
    (`logTerakhir`). Transisi baru → ubah `AKSI_TIKET` di `tiket.js` **dan** `TRANSISI_TIKET()` di rules.
    Usulan pengelolaan baru selalu berupa tiket; koleksi `usulan` lama hanya dibaca.
+   Pengelolaan: setujui (2.3→3.1) menerbitkan SK + memperbarui status penggunaan; transaksi pengurangan & PNBP
+   hanya lewat `kerjakanTindakLanjut()` (berurutan, menurut `langkahTindakLanjut`). Tiket ditutup KPB (3.2→9.1).
 9. Aturan bisnis baru → fungsi murni di `src/lib/*.js` + uji di `tests/`; perubahan rules/db → uji di `tests/emulator/`.
 
 ## Bootstrap dosen pertama (tanpa Firebase Console)
@@ -143,7 +150,10 @@ Selesai (R1 + sebagian R2):
 
 - R4a: mesin tiket bernomor + log status, peran berjenjang (operator → KPB → koordinator/dosen → analis KPKNL/mahasiswa
   yang ditugaskan), menu Tugas Saya, disposisi; Usulan Pengelolaan memakai tiket, aset terkunci selama tiket berjalan.
-  Peta jalan R4b dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
+- R4b: pengelolaan tiga tahap (permohonan → penetapan/SK → tindak lanjut), matriks kewenangan, dokumen wajib PDF per tahap,
+  SK + cetak PDF + ralat, tindak lanjut (perjanjian, billing & NTPN simulasi → Buku PNBP, lelang, BAST/BA → pembukuan),
+  perekaman SK lama, pemantauan jangka waktu, Tiket & SK di detail aset.
+  Peta jalan R4c dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
 1. Uji coba di proyek Firebase sungguhan (deploy rules + indeks), lalu uji kelas kecil.
@@ -159,5 +169,7 @@ Backlog (urutan disarankan):
 - Tarif sewa memakai rumus pembanding sederhana (nilai buku × 3,33% × bulan/12), bukan formula PMK sewa.
 - Persediaan memakai FIFO dan mutasi wajib kronologis; kodefikasi persediaan & akun belanja SAKTI bersifat ilustratif.
 - Rekonsiliasi hanya membandingkan perolehan yang dibiayai belanja (pembelian, pengembangan, pembelian persediaan).
+- Matriks kewenangan & daftar dokumen wajib bersifat latihan; koordinator (dosen) menandatangani atas nama pemutus mana pun.
+  Billing hanya untuk tagihan pertama; jadwal periode berikutnya ditampilkan tetapi tidak ditagih.
 - Penilaian otomatis mencocokkan transaksi lewat nomor dokumen; skala huruf di `src/lib/penilaian.js` dapat disesuaikan.
 - Angka SBSK dan kodefikasi adalah contoh; dosen menyesuaikan.
