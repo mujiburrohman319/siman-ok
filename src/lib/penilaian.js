@@ -1,6 +1,7 @@
 // Penilaian otomatis skenario kasus: jawaban mahasiswa (transaksi yang dibukukan) dibandingkan dengan kunci.
 // Fungsi murni — diuji di tests/penilaian.test.js.
 import { JENIS_TRANSAKSI } from './bmn.js'
+import { JENIS_MUTASI } from './persediaan.js'
 import { cocokkanTiket } from './penilaianProses.js'
 
 /** Konversi angka ke huruf. Sesuaikan dengan pedoman akademik kampus bila berbeda. */
@@ -40,6 +41,24 @@ function kriteria(kunci, t) {
   return k
 }
 
+/**
+ * Kriteria langkah persediaan. kunci: { tipe:'persediaan', jenis (JENIS_MUTASI), tanggal, kodeBarang, qty, nilai?, nomorDokumen }
+ * m = dokumen mutasiPersediaan (jenis, tanggal, kode, qty, nilai FIFO, dokumen). Nilai keluar menguji pemahaman FIFO.
+ */
+function kriteriaPersediaan(kunci, m) {
+  const k = []
+  const add = (nama, bobot, harap, dapat, ok) => k.push({ nama, bobot, harap, dapat, ok })
+  add('Jenis mutasi', 30, JENIS_MUTASI[kunci.jenis]?.nama || kunci.jenis, m ? m.namaJenis || m.jenis : '—', !!m && m.jenis === kunci.jenis)
+  add('Tanggal', 15, kunci.tanggal, m?.tanggal || '—', !!m && m.tanggal === kunci.tanggal)
+  add('Barang persediaan', 20, kunci.kodeBarang || '—', m ? `${m.kode}${m.nama ? ` ${m.nama}` : ''}` : '—', !!m && (!kunci.kodeBarang || m.kode === kunci.kodeBarang))
+  if (kunci.qty !== undefined && kunci.qty !== null && kunci.qty !== '') add('Kuantitas', 15, Number(kunci.qty), m ? Number(m.qty) : '—', !!m && Number(m.qty) === Number(kunci.qty))
+  if (kunci.nilai !== undefined && kunci.nilai !== null && kunci.nilai !== '') {
+    add(JENIS_MUTASI[kunci.jenis]?.arah === 'keluar' ? 'Nilai keluar (FIFO)' : 'Nilai', 15, Number(kunci.nilai), m ? Number(m.nilai) : '—', !!m && Number(m.nilai) === Number(kunci.nilai))
+  }
+  add('Nomor dokumen sumber', 10, kunci.nomorDokumen || '—', m?.dokumen?.nomor || '—', !!m && (!kunci.nomorDokumen || norm(m.dokumen?.nomor) === norm(kunci.nomorDokumen)))
+  return k
+}
+
 const skorDari = (k) => {
   const total = k.reduce((s, x) => s + x.bobot, 0)
   return total ? k.reduce((s, x) => s + (x.ok ? x.bobot : 0), 0) / total : 0
@@ -50,9 +69,10 @@ const skorDari = (k) => {
  * nomor dokumen + jenis sama → nomor dokumen sama → jenis + tanggal sama. Dari kandidat dipilih skor tertinggi.
  * @returns {{id, skor:number, transaksiId:string|null, kriteria:object[]}[]}
  */
-export function nilaiLangkah(langkah, kunciMap, transaksi, { tiket = [], aset = [] } = {}) {
+export function nilaiLangkah(langkah, kunciMap, transaksi, { tiket = [], aset = [], mutasiPersediaan = [] } = {}) {
   const terpakai = new Set()
   const tiketTerpakai = new Set()
+  const mutasiTerpakai = new Set()
   const asetMap = Object.fromEntries(aset.map((a) => [a.id, a]))
   return langkah.map((l) => {
     const kunci = kunciMap?.[l.id]
@@ -62,24 +82,34 @@ export function nilaiLangkah(langkah, kunciMap, transaksi, { tiket = [], aset = 
       if (h.tiketId) tiketTerpakai.add(h.tiketId)
       return { id: l.id, tipe: 'tiket', skor: h.skor, tiketId: h.tiketId, kriteria: h.kriteria }
     }
-    if (!kunci?.jenis) return { id: l.id, skor: 0, transaksiId: null, kriteria: [], tanpaKunci: true }
-    const bebas = transaksi.filter((t) => !terpakai.has(t.id))
-    const nomor = norm(kunci.nomorDokumen)
-    const kandidat = [
-      bebas.filter((t) => nomor && norm(t.dokumen?.nomor) === nomor && t.jenis === kunci.jenis),
-      bebas.filter((t) => nomor && norm(t.dokumen?.nomor) === nomor),
-      bebas.filter((t) => t.jenis === kunci.jenis && t.tanggal === kunci.tanggal),
-    ].find((l) => l.length) || []
-    let terbaik = null
-    for (const t of kandidat) {
-      const k = kriteria(kunci, t)
-      const s = skorDari(k)
-      if (!terbaik || s > terbaik.skor) terbaik = { t, k, skor: s }
+    if (kunci?.tipe === 'persediaan') {
+      if (!kunci.jenis) return { id: l.id, tipe: 'persediaan', skor: 0, mutasiId: null, kriteria: [], tanpaKunci: true }
+      const h = cocokkan(kunci, mutasiPersediaan.filter((m) => !mutasiTerpakai.has(m.id)), kriteriaPersediaan)
+      if (h.dok) mutasiTerpakai.add(h.dok.id)
+      return { id: l.id, tipe: 'persediaan', skor: h.skor, mutasiId: h.dok?.id || null, kriteria: h.kriteria }
     }
-    if (!terbaik) return { id: l.id, skor: 0, transaksiId: null, kriteria: kriteria(kunci, null) }
-    terpakai.add(terbaik.t.id)
-    return { id: l.id, skor: terbaik.skor, transaksiId: terbaik.t.id, kriteria: terbaik.k }
+    if (!kunci?.jenis) return { id: l.id, skor: 0, transaksiId: null, kriteria: [], tanpaKunci: true }
+    const h = cocokkan(kunci, transaksi.filter((t) => !terpakai.has(t.id)), kriteria)
+    if (h.dok) terpakai.add(h.dok.id)
+    return { id: l.id, skor: h.skor, transaksiId: h.dok?.id || null, kriteria: h.kriteria }
   })
+}
+
+/** Kandidat: nomor dokumen + jenis sama → nomor dokumen sama → jenis + tanggal sama; dipilih skor tertinggi. */
+function cocokkan(kunci, bebas, fnKriteria) {
+  const nomor = norm(kunci.nomorDokumen)
+  const kandidat = [
+    bebas.filter((t) => nomor && norm(t.dokumen?.nomor) === nomor && t.jenis === kunci.jenis),
+    bebas.filter((t) => nomor && norm(t.dokumen?.nomor) === nomor),
+    bebas.filter((t) => t.jenis === kunci.jenis && t.tanggal === kunci.tanggal),
+  ].find((l) => l.length) || []
+  let terbaik = null
+  for (const t of kandidat) {
+    const k = fnKriteria(kunci, t)
+    const s = skorDari(k)
+    if (!terbaik || s > terbaik.skor) terbaik = { dok: t, kriteria: k, skor: s }
+  }
+  return terbaik || { dok: null, kriteria: fnKriteria(kunci, null), skor: 0 }
 }
 
 /**
@@ -87,10 +117,11 @@ export function nilaiLangkah(langkah, kunciMap, transaksi, { tiket = [], aset = 
  * rubrik: [{id, kode, uraian, bobot, sumber: 'otomatis'|'wasdal'|'proses'|'manual'}]
  * langkah: [{id, narasi, rubrikId, bobot}]
  * manual: {rubrikId: 0..100}; skorWasdal: 0..100; skorProses: 0..100|null (lihat penilaianProses.js)
- * tiket: ringkasTiket(...) + dokumen[] untuk langkah bertipe tiket; aset: daftar aset satker
+ * tiket: ringkasTiket(...) + dokumen[] untuk langkah bertipe tiket; aset: daftar aset satker;
+ * mutasiPersediaan: mutasi persediaan satker untuk langkah bertipe persediaan
  */
-export function nilaiSkenario({ rubrik = [], langkah = [] }, kunciMap, transaksi, { manual = {}, skorWasdal = 0, skorProses = null, tiket = [], aset = [] } = {}) {
-  const hasilLangkah = nilaiLangkah(langkah, kunciMap, transaksi, { tiket, aset })
+export function nilaiSkenario({ rubrik = [], langkah = [] }, kunciMap, transaksi, { manual = {}, skorWasdal = 0, skorProses = null, tiket = [], aset = [], mutasiPersediaan = [] } = {}) {
+  const hasilLangkah = nilaiLangkah(langkah, kunciMap, transaksi, { tiket, aset, mutasiPersediaan })
   const perRubrik = rubrik.map((r) => {
     let skor = null
     if (r.sumber === 'manual') skor = manual[r.id] === undefined || manual[r.id] === '' ? null : Math.max(0, Math.min(100, Number(manual[r.id])))
@@ -139,6 +170,36 @@ export function templatSkenario(tahun = new Date().getFullYear()) {
   return {
     judul: `Kasus Semester I ${tahun}: Mutasi BMN Satker`,
     petunjuk: 'Bukukan setiap peristiwa di menu Transaksi BMN. Isi nomor dokumen persis seperti pada soal agar jawaban dapat dikenali. Setelah selesai, periksa LBKP Semester I dan menu Wasdal.',
+    rubrik, langkah, kunci,
+  }
+}
+
+/**
+ * Templat skenario persediaan (FIFO, opname, usang), berbasis persediaan contoh satker
+ * (Persediaan → Isi data contoh: saldo awal 31 Desember tahun lalu — kertas 40 rim @Rp52.000, tinta 12 botol @Rp95.000).
+ */
+export function templatSkenarioPersediaan(tahun = new Date().getFullYear()) {
+  const rubrik = [
+    { id: 'r1', kode: 'Sub-CPMK 1', uraian: 'Membukukan mutasi persediaan sesuai dokumen sumber dengan metode FIFO', bobot: 70, sumber: 'otomatis' },
+    { id: 'r2', kode: 'Sub-CPMK 2', uraian: 'Menyajikan LBKP persediaan dan menjelaskan hasil opname (dinilai dosen)', bobot: 30, sumber: 'manual' },
+  ]
+  const KERTAS = '1.01.03.01.002'
+  const TINTA = '1.01.03.01.005'
+  const data = [
+    [`Pada 5 Januari ${tahun} satker membeli 20 rim kertas HVS A4 seharga Rp55.000 per rim. SP2D nomor 240105/${tahun}.`,
+      { tipe: 'persediaan', jenis: 'pembelian', tanggal: `${tahun}-01-05`, kodeBarang: KERTAS, qty: 20, nilai: 1_100_000, nomorDokumen: `240105/${tahun}` }],
+    [`Pada 20 Januari ${tahun} bagian umum memakai 50 rim kertas berdasarkan Bukti Pengeluaran Persediaan BPP-01/${tahun}. Nilai keluar dihitung FIFO.`,
+      { tipe: 'persediaan', jenis: 'pemakaian', tanggal: `${tahun}-01-20`, kodeBarang: KERTAS, qty: 50, nilai: 40 * 52_000 + 10 * 55_000, nomorDokumen: `BPP-01/${tahun}` }],
+    [`Pada 15 Juni ${tahun} pemeriksaan gudang menemukan 2 botol tinta printer rusak (Berita Acara BA-RSK-01/${tahun}). Keluarkan dari persediaan.`,
+      { tipe: 'persediaan', jenis: 'usang', tanggal: `${tahun}-06-15`, kodeBarang: TINTA, qty: 2, nilai: 2 * 95_000, nomorDokumen: `BA-RSK-01/${tahun}` }],
+    [`Opname fisik 30 Juni ${tahun} (BA-OP-01/${tahun}) menghitung kertas HVS tinggal 8 rim. Bukukan hasil opname di menu Persediaan → Opname fisik.`,
+      { tipe: 'persediaan', jenis: 'selisih_kurang', tanggal: `${tahun}-06-30`, kodeBarang: KERTAS, qty: 2, nilai: 2 * 55_000, nomorDokumen: `BA-OP-01/${tahun}` }],
+  ]
+  const langkah = data.map(([narasi], i) => ({ id: id('p', i), narasi, rubrikId: 'r1', bobot: 1 }))
+  const kunci = Object.fromEntries(data.map(([, k], i) => [id('p', i), k]))
+  return {
+    judul: `Kasus Semester I ${tahun}: Persediaan`,
+    petunjuk: 'Isi data contoh persediaan bila belum ada (menu Persediaan). Bukukan setiap peristiwa secara kronologis di menu Persediaan; isi nomor dokumen persis seperti pada soal. Setelah selesai, periksa LBKP Persediaan Semester I.',
     rubrik, langkah, kunci,
   }
 }

@@ -95,3 +95,35 @@ test('rubrik manual belum diisi → total dihitung dari rubrik yang sudah dinila
 test('konversi huruf', () => {
   assert.deepEqual([100, 80, 79.9, 70, 64, 50, 49].map(huruf), ['A', 'A', 'AB', 'B', 'C', 'D', 'E'])
 })
+
+test('langkah persediaan: dicocokkan dengan mutasi persediaan; nilai keluar diuji FIFO', async () => {
+  const { templatSkenarioPersediaan } = await import('../src/lib/penilaian.js')
+  const { terapkanMutasi, selisihOpname } = await import('../src/lib/persediaan.js')
+  const P = templatSkenarioPersediaan(2026)
+  // Satker mengerjakan dengan benar dari data contoh
+  let kertas = { id: 'k', kode: '1.01.03.01.002', nama: 'Kertas HVS', satuan: 'rim', saldoQty: 0, lapisan: [] }
+  let tinta = { id: 't', kode: '1.01.03.01.005', nama: 'Tinta', satuan: 'botol', saldoQty: 0, lapisan: [] }
+  const mutasi = []
+  const catat = (b, input) => { const h = terapkanMutasi(b, input); mutasi.push({ id: `m${mutasi.length}`, barangId: b.id, ...h.mutasi }); return { ...h.barang, id: b.id } }
+  kertas = catat(kertas, { jenis: 'saldo_awal', tanggal: '2025-12-31', qty: 40, hargaSatuan: 52_000, dokumen: { jenis: 'X', nomor: 'SA' } })
+  tinta = catat(tinta, { jenis: 'saldo_awal', tanggal: '2025-12-31', qty: 12, hargaSatuan: 95_000, dokumen: { jenis: 'X', nomor: 'SA' } })
+  kertas = catat(kertas, { jenis: 'pembelian', tanggal: '2026-01-05', qty: 20, hargaSatuan: 55_000, dokumen: { jenis: 'SP2D', nomor: '240105/2026' } })
+  kertas = catat(kertas, { jenis: 'pemakaian', tanggal: '2026-01-20', qty: 50, dokumen: { jenis: 'BPP', nomor: 'BPP-01/2026' } })
+  tinta = catat(tinta, { jenis: 'usang', tanggal: '2026-06-15', qty: 2, dokumen: { jenis: 'Berita Acara', nomor: 'BA-RSK-01/2026' } })
+  for (const x of selisihOpname([kertas], { k: 8 }, { tanggal: '2026-06-30', dokumen: { jenis: 'Berita Acara Inventarisasi', nomor: 'BA-OP-01/2026' } })) kertas = catat(kertas, x.input)
+  const h = nilaiLangkah(P.langkah, P.kunci, [], { mutasiPersediaan: mutasi })
+  assert.deepEqual(h.map((x) => x.skor), [1, 1, 1, 1])
+  assert.ok(h.every((x) => x.tipe === 'persediaan' && x.mutasiId))
+  const n = nilaiSkenario(P, P.kunci, [], { mutasiPersediaan: mutasi, manual: { r2: 80 } })
+  assert.equal(n.total, 94)
+
+  // Nilai pemakaian dihitung rata-rata (bukan FIFO) → kriteria nilai gagal saja
+  const salah = mutasi.map((m) => (m.jenis === 'pemakaian' ? { ...m, nilai: 50 * 53_000 } : m))
+  const h2 = nilaiLangkah(P.langkah, P.kunci, [], { mutasiPersediaan: salah })
+  const kr = h2[1].kriteria.find((k) => k.nama === 'Nilai keluar (FIFO)')
+  assert.equal(kr.ok, false); assert.equal(kr.harap, 2_630_000)
+  assert.ok(h2[1].skor > 0.8 && h2[1].skor < 1)
+  // Tanpa mutasi: skor 0, kriteria tetap ditampilkan; transaksi BMN tidak dipakai untuk langkah persediaan
+  const h3 = nilaiLangkah(P.langkah, P.kunci, [{ id: 'x', jenis: 'pembelian', tanggal: '2026-01-05', dokumen: { nomor: '240105/2026' } }])
+  assert.equal(h3[0].skor, 0); assert.equal(h3[0].mutasiId, null); assert.ok(h3[0].kriteria.length >= 5)
+})

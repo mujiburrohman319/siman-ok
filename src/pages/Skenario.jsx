@@ -6,7 +6,9 @@ import { useAuth } from '../lib/auth.jsx'
 import { useCollection, useDoc } from '../lib/hooks.js'
 import { muatDataProses, simpanNilai, simpanSkenario } from '../lib/db.js'
 import { JENIS_TRANSAKSI, JENIS_USULAN, KONDISI, rupiah, tanggalID } from '../lib/bmn.js'
-import { SUMBER_RUBRIK, nilaiSkenario, templatSkenario } from '../lib/penilaian.js'
+import { SUMBER_RUBRIK, nilaiSkenario, templatSkenario, templatSkenarioPersediaan } from '../lib/penilaian.js'
+import { JENIS_MUTASI } from '../lib/persediaan.js'
+import { KODE_PERSEDIAAN } from '../data/persediaan.js'
 import { skorKepatuhan, temuanWasdal } from '../lib/wasdal.js'
 import { skorAnalis } from '../lib/penilaianProses.js'
 import { dokumenWajib } from '../lib/pengelolaan.js'
@@ -20,6 +22,8 @@ const opsiJenis = Object.entries(JENIS_TRANSAKSI).map(([value, v]) => ({ value, 
 const opsiUsulan = Object.entries(JENIS_USULAN).map(([value, v]) => ({ value, label: `${v.grup} — ${v.nama}` }))
 
 
+const opsiMutasi = Object.entries(JENIS_MUTASI).filter(([k]) => k !== 'saldo_awal').map(([value, v]) => ({ value, label: `${v.nama} (${v.arah})` }))
+const opsiKodePersediaan = KODE_PERSEDIAAN.map((k) => ({ value: k.kode, label: `${k.kode} ${k.uraian}` }))
 const butuhNilai = (j) => JENIS_TRANSAKSI[j]?.kelompok === 'tambah' || ['pengembangan_nilai', 'koreksi_nilai'].includes(j)
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
 
@@ -30,7 +34,7 @@ export default function Skenario() {
       <PageHeader
         title={isStaff ? 'Skenario Kasus & Penilaian' : 'Skenario Kasus'}
         desc={isStaff
-          ? 'Susun soal kasus beserta kunci jawaban dan rubrik per Sub-CPMK. Jawaban mahasiswa (transaksi yang dibukukan) dinilai otomatis.'
+          ? 'Susun soal kasus beserta kunci jawaban dan rubrik per Sub-CPMK. Jawaban mahasiswa (transaksi BMN, mutasi persediaan, dan tiket usulan) dinilai otomatis.'
           : 'Kerjakan setiap peristiwa dengan membukukannya di menu Transaksi BMN. Nilai tampil setelah diterbitkan dosen.'}
       />
       {isStaff ? <Dosen /> : <Mahasiswa />}
@@ -88,7 +92,7 @@ function SoalMahasiswa({ s, satkerId }) {
 
 const fmtKriteria = (k, v) => {
   if (v === '—' || v === undefined || v === null) return '—'
-  if (k.nama === 'Nilai') return rupiah(v)
+  if (k.nama === 'Nilai' || k.nama === 'Nilai keluar (FIFO)') return rupiah(v)
   if (k.nama === 'Tanggal') return tanggalID(v)
   if (k.nama === 'Kondisi baru') return KONDISI[v] || v
   return String(v)
@@ -108,7 +112,7 @@ function RincianProses({ p }) {
 function UmpanLangkah({ h }) {
   return (
     <div className="mt-2">
-      <p className="text-xs font-medium text-slate-500">Skor langkah: {Math.round(h.skor * 100)}%{h.tipe === 'tiket' ? (!h.tiketId && ' — tiket usulan tidak ditemukan') : (!h.transaksiId && ' — transaksi tidak ditemukan')}</p>
+      <p className="text-xs font-medium text-slate-500">Skor langkah: {Math.round(h.skor * 100)}%{h.tipe === 'tiket' ? (!h.tiketId && ' — tiket usulan tidak ditemukan') : h.tipe === 'persediaan' ? (!h.mutasiId && ' — mutasi persediaan tidak ditemukan') : (!h.transaksiId && ' — transaksi tidak ditemukan')}</p>
       <ul className="mt-1 grid gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2">
         {(h.kriteria || []).map((k) => (
           <li key={k.nama} className={`flex items-start gap-1 ${k.ok ? 'text-brand-700' : 'text-rose-700'}`}>
@@ -161,12 +165,13 @@ function Dosen() {
         </div>
         <div className="mt-4 grid gap-2 border-t border-slate-100 pt-4">
           <Button variant="secondary" onClick={() => { setPilih('baru'); setTemplat(null); setTab('soal') }}><Plus size={15} /> Skenario kosong</Button>
-          <Button variant="secondary" onClick={() => { setPilih('baru'); setTemplat(templatSkenario()); setTab('soal') }}><Sparkles size={15} /> Dari templat contoh</Button>
+          <Button variant="secondary" onClick={() => { setPilih('baru'); setTemplat(templatSkenario()); setTab('soal') }}><Sparkles size={15} /> Templat contoh: mutasi BMN</Button>
+          <Button variant="secondary" onClick={() => { setPilih('baru'); setTemplat(templatSkenarioPersediaan()); setTab('soal') }}><Sparkles size={15} /> Templat contoh: persediaan</Button>
         </div>
       </Card>
 
       <div className="min-w-0">
-        {pilih === 'baru' && <Editor key={templat ? 'templat' : 'kosong'} kelasId={kid} awal={templat} onSimpan={(id) => setPilih(id)} />}
+        {pilih === 'baru' && <Editor key={templat ? templat.judul : 'kosong'} kelasId={kid} awal={templat} onSimpan={(id) => setPilih(id)} />}
         {aktif && (
           <>
             <Tabs items={[['soal', 'Soal & kunci'], ['nilai', 'Penilaian']]} value={tab} onChange={setTab} />
@@ -261,10 +266,20 @@ function Editor({ id, kelasId, awal, onSimpan }) {
                 <div className="mt-3 rounded-lg bg-amber-50/60 p-3 ring-1 ring-inset ring-amber-200/70">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">Kunci jawaban</p>
-                    <Select className="w-56" value={k.tipe || 'transaksi'} onChange={(e) => set('kunci', { ...f.kunci, [l.id]: e.target.value === 'tiket' ? { tipe: 'tiket' } : {} })}
-                      options={[{ value: 'transaksi', label: 'Transaksi BMN' }, { value: 'tiket', label: 'Tiket usulan pengelolaan' }]} />
+                    <Select className="w-56" value={k.tipe || 'transaksi'} onChange={(e) => set('kunci', { ...f.kunci, [l.id]: e.target.value === 'transaksi' ? {} : { tipe: e.target.value } })}
+                      options={[{ value: 'transaksi', label: 'Transaksi BMN' }, { value: 'persediaan', label: 'Mutasi persediaan' }, { value: 'tiket', label: 'Tiket usulan pengelolaan' }]} />
                   </div>
-                  {k.tipe === 'tiket' ? (
+                  {k.tipe === 'persediaan' ? (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Field label="Jenis mutasi"><Select value={k.jenis || ''} onChange={(e) => ubahKunci(l.id, { jenis: e.target.value })} placeholder="— pilih —" options={opsiMutasi} /></Field>
+                      <Field label="Tanggal"><Input type="date" value={k.tanggal || ''} onChange={(e) => ubahKunci(l.id, { tanggal: e.target.value })} /></Field>
+                      <Field label="Nomor dokumen"><Input value={k.nomorDokumen || ''} onChange={(e) => ubahKunci(l.id, { nomorDokumen: e.target.value })} /></Field>
+                      <Field label="Kode barang persediaan"><Select value={k.kodeBarang || ''} onChange={(e) => ubahKunci(l.id, { kodeBarang: e.target.value })} placeholder="— pilih —" options={opsiKodePersediaan} /></Field>
+                      <Field label="Kuantitas"><Input type="number" min="1" value={k.qty ?? ''} onChange={(e) => ubahKunci(l.id, { qty: e.target.value === '' ? '' : Number(e.target.value) })} /></Field>
+                      <Field label={JENIS_MUTASI[k.jenis]?.arah === 'keluar' ? 'Nilai keluar FIFO (Rp)' : 'Nilai (Rp)'} hint="Kosong = tidak dinilai"><Input type="number" min="0" value={k.nilai ?? ''} onChange={(e) => ubahKunci(l.id, { nilai: e.target.value === '' ? '' : Number(e.target.value) })} /></Field>
+                      <p className="text-xs text-slate-600 sm:col-span-3">Dicocokkan dengan mutasi di menu Persediaan lewat nomor dokumen. Selisih opname memakai nomor BA opname sebagai nomor dokumen.</p>
+                    </div>
+                  ) : k.tipe === 'tiket' ? (
                     <div className="grid gap-3 sm:grid-cols-3">
                       <Field label="Jenis usulan" className="sm:col-span-2"><Select value={k.jenisUsulan || ''} onChange={(e) => ubahKunci(l.id, { jenisUsulan: e.target.value })} placeholder="— pilih —" options={opsiUsulan} /></Field>
                       <Field label="Batas diajukan ke Pengelola Barang"><Input type="date" value={k.batas || ''} onChange={(e) => ubahKunci(l.id, { batas: e.target.value })} /></Field>
@@ -314,7 +329,7 @@ function Penilaian({ s }) {
   const [proses, setProses] = useState(false)
   const [detail, setDetail] = useState(null)
   const [analis, setAnalis] = useState(null) // uid -> skorAnalis
-  const opsiNilai = (w, m) => ({ manual: m || {}, skorWasdal: w.skor, skorProses: w.proses.skor, tiket: w.tiket, aset: w.aset })
+  const opsiNilai = (w, m) => ({ manual: m || {}, skorWasdal: w.skor, skorProses: w.proses.skor, tiket: w.tiket, aset: w.aset, mutasiPersediaan: w.mutasi })
 
   const simpanan = useMemo(() => Object.fromEntries(tersimpan.map((n) => [n.id, n])), [tersimpan])
   useEffect(() => {
@@ -333,14 +348,16 @@ function Penilaian({ s }) {
       const ws = {}
       const periode = (await getDocs(collection(db, 'kelas', s.kelasId, 'periodeWasdal'))).docs.map((d) => ({ id: d.id, ...d.data() }))
       for (const st of satker) {
-        const [a, t, pr] = await Promise.all([
+        const [a, t, pr, mp] = await Promise.all([
           getDocs(collection(db, 'satker', st.id, 'aset')),
           getDocs(collection(db, 'satker', st.id, 'transaksi')),
           muatDataProses(st.id, periode),
+          getDocs(collection(db, 'satker', st.id, 'mutasiPersediaan')),
         ])
         const aset = a.docs.map((d) => ({ id: d.id, ...d.data() }))
         const trx = t.docs.map((d) => ({ id: d.id, ...d.data() }))
-        ws[st.id] = { aset, trx, skor: skorKepatuhan(temuanWasdal({ aset, transaksi: trx, ref })), ...pr }
+        const mutasi = mp.docs.map((d) => ({ id: d.id, ...d.data() }))
+        ws[st.id] = { aset, trx, mutasi, skor: skorKepatuhan(temuanWasdal({ aset, transaksi: trx, ref })), ...pr }
         out[st.id] = { ...nilaiSkenario(s, kunci.langkah, trx, opsiNilai(ws[st.id], manual[st.id])), proses: pr.proses }
       }
       setWasdal(ws)
