@@ -1,7 +1,7 @@
 // Lapisan data Firestore. Semua penulisan aset + transaksi dilakukan atomik (runTransaction)
 // sehingga Daftar Barang dan Buku Barang selalu konsisten.
 import {
-  addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch, arrayRemove, arrayUnion,
+  addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch, arrayRemove, arrayUnion, Timestamp,
 } from 'firebase/firestore'
 import { db } from './firebase.js'
 import { terapkanTransaksi, aksiPersetujuan, JENIS_USULAN, REFERENSI_DEFAULT, TransaksiError } from './bmn.js'
@@ -13,6 +13,11 @@ import {
   JENIS_BERJANGKA, PengelolaanError, cekLangkahAktif, jadwalPembayaran, jangkaWaktu, kodeBilling, langkahTindakLanjut,
   nilaiTagihan, pemutusUsulan, syaratAksi, validasiLelang, validasiNTPN, validasiRalat, validasiSK,
 } from './pengelolaan.js'
+import {
+  WasdalError, barisLaporan, barisOtomatis, cekSelesaiPenertiban, cekTambahManual, nomorPenertiban, penertibanBaru, syaratKirim,
+  tahapPeriode, tepatWaktu, waktuPeriode,
+} from './wasdalPeriodik.js'
+import { ringkasTiket, skorProses } from './penilaianProses.js'
 
 const col = (...p) => collection(db, ...p)
 
@@ -576,4 +581,138 @@ export async function simpanPenugasan(kelasId, uid, { nama, satkerTugas }) {
   const r = doc(db, 'kelas', kelasId, 'penugasan', uid)
   if (!satkerTugas.length) await deleteDoc(r)
   else await setDoc(r, { nama: nama || '', peran: ['analis_kpknl'], satkerTugas, updatedAt: serverTimestamp() })
+}
+
+// ---------------------------------------------------------------- Laporan Wasdal periodik (R4c)
+/** Dosen membuka/mengubah periode laporan wasdal untuk satu kelas. */
+export async function simpanPeriodeWasdal(kelasId, id, { nama, jenis, tahun, tglGenerate, batasKirim }) {
+  const { generateMs, batasMs } = waktuPeriode(tglGenerate, batasKirim)
+  if (!(batasMs > generateMs)) throw new WasdalError('Batas kirim harus setelah tanggal generate')
+  const r = id ? doc(db, 'kelas', kelasId, 'periodeWasdal', id) : doc(col('kelas', kelasId, 'periodeWasdal'))
+  await setDoc(r, {
+    nama, jenis, tahun: Number(tahun), tglGenerate, batasKirim,
+    generateAt: Timestamp.fromMillis(generateMs), batasAt: Timestamp.fromMillis(batasMs), updatedAt: serverTimestamp(),
+  }, { merge: true })
+  return r.id
+}
+
+const laporanRef = (satkerId, periodeId) => doc(db, 'satker', satkerId, 'laporanWasdal', periodeId)
+const riwayatWasdal = (aktor, aksi, catatan = '') => ({ aksi, uid: aktor.uid, nama: aktor.nama || '', catatan, waktu: new Date().toISOString() })
+
+export async function buatLaporanWasdal({ satkerId, periode, kelasId, aktor }) {
+  await setDoc(laporanRef(satkerId, periode.id), {
+    periodeId: periode.id, kelasId, status: 'draft', manual: {}, isian: {},
+    riwayat: [riwayatWasdal(aktor, 'buat')], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  })
+}
+
+/** Menambah aset manual (hanya sebelum tanggal generate). */
+export async function tambahManualWasdal({ satkerId, periode, asetId, jenis, keterangan }) {
+  cekTambahManual(periode)
+  if (!asetId || !jenis) throw new WasdalError('Pilih aset dan jenis ketidaksesuaian')
+  await updateDoc(laporanRef(satkerId, periode.id), { [`manual.${asetId}`]: { jenis: [jenis], keterangan: keterangan || '' }, updatedAt: serverTimestamp() })
+}
+export async function hapusManualWasdal({ satkerId, periode, asetId }) {
+  cekTambahManual(periode)
+  await updateDoc(laporanRef(satkerId, periode.id), { [`manual.${asetId}`]: deleteField(), updatedAt: serverTimestamp() })
+}
+
+/** Generate baris otomatis dari temuan Pemantauan oleh Sistem (sekali, setelah tanggal generate). */
+export async function generateLaporanWasdal({ satkerId, periode, laporan, temuan, aktor }) {
+  if (tahapPeriode(periode) === 'sebelum_generate') throw new WasdalError('Belum memasuki tanggal generate')
+  if (laporan.otomatis) throw new WasdalError('Laporan sudah digenerate')
+  await updateDoc(laporanRef(satkerId, periode.id), {
+    otomatis: barisOtomatis(temuan), digenerate: serverTimestamp(),
+    riwayat: arrayUnion(riwayatWasdal(aktor, 'generate')), updatedAt: serverTimestamp(),
+  })
+}
+
+export async function simpanIsianWasdal({ satkerId, periodeId, asetId, isian }) {
+  await updateDoc(laporanRef(satkerId, periodeId), { [`isian.${asetId}`]: isian, updatedAt: serverTimestamp() })
+}
+
+/** Kirim laporan ke Pengguna Barang; waktu kirim = waktu server. Sekaligus membentuk penertiban. */
+export async function kirimLaporanWasdal({ satker, periode, laporan, aktor }) {
+  const kurang = syaratKirim(laporan)
+  if (kurang.length) throw new WasdalError(kurang.join('; '))
+  const ada = (await getDocs(col('satker', satker.id, 'penertiban'))).docs.map((d) => d.data())
+  const baru = penertibanBaru(barisLaporan(laporan), ada)
+  const b = writeBatch(db)
+  const tepat = tepatWaktu(Date.now(), periode)
+  b.update(laporanRef(satker.id, periode.id), {
+    status: 'dikirim', dikirimPada: serverTimestamp(), tepatWaktu: tepat,
+    riwayat: arrayUnion(riwayatWasdal(aktor, 'kirim', tepat ? 'Tepat waktu' : 'Terlambat')), updatedAt: serverTimestamp(),
+  })
+  baru.forEach((p, i) => b.set(doc(db, 'satker', satker.id, 'penertiban', `${periode.id}-${p.asetId}`), {
+    nomor: nomorPenertiban(satker.kode, periode.id, i), asetId: p.asetId, jenisTemuan: p.jenisTemuan,
+    sumber: { tipe: 'laporan', id: periode.id }, status: 'terbuka', bentuk: null, surat: null,
+    riwayat: [riwayatWasdal(aktor, 'buat')], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }))
+  await b.commit()
+  return { penertiban: baru.length }
+}
+
+/** Pengguna Barang (dosen) menerima atau mengembalikan laporan untuk revisi. */
+export async function putuskanLaporanWasdal({ satkerId, periodeId, terima, catatan, aktor }) {
+  if (!terima && !catatan?.trim()) throw new WasdalError('Alasan pengembalian wajib diisi')
+  await updateDoc(laporanRef(satkerId, periodeId), {
+    status: terima ? 'diterima' : 'dikembalikan', catatanPB: catatan || '',
+    riwayat: arrayUnion(riwayatWasdal(aktor, terima ? 'terima' : 'kembalikan', catatan)), updatedAt: serverTimestamp(),
+  })
+}
+
+/** Memperbarui penertiban: bentuk, surat; selesai hanya bila temuan sistem sudah hilang. */
+export async function simpanPenertiban({ satkerId, penertiban, patch, selesai = false, temuan = [], aktor }) {
+  const baru = { ...penertiban, ...patch }
+  if (selesai) {
+    const kurang = cekSelesaiPenertiban(baru, temuan)
+    if (kurang.length) throw new WasdalError(kurang.join('; '))
+  }
+  const { bentuk = null, surat = null, catatan = '' } = baru
+  await updateDoc(doc(db, 'satker', satkerId, 'penertiban', penertiban.id), {
+    bentuk, surat, catatan, status: selesai ? 'selesai' : 'proses',
+    riwayat: arrayUnion(riwayatWasdal(aktor, selesai ? 'selesai' : 'ubah')), updatedAt: serverTimestamp(),
+  })
+}
+
+/** Pemantauan insidentil oleh Pengguna Barang. Saat diselesaikan, temuan membentuk penertiban. */
+export async function simpanPemantauan({ satker, id, data }) {
+  const r = id ? doc(db, 'satker', satker.id, 'pemantauan', id) : doc(col('satker', satker.id, 'pemantauan'))
+  await setDoc(r, { ...data, ...(id ? {} : { status: 'berjalan', createdAt: serverTimestamp() }), updatedAt: serverTimestamp() }, { merge: true })
+  return r.id
+}
+export async function selesaikanPemantauan({ satker, pemantauan, baNomor, aktor }) {
+  if (!baNomor?.trim()) throw new WasdalError('Nomor berita acara pemantauan wajib diisi')
+  const ada = (await getDocs(col('satker', satker.id, 'penertiban'))).docs.map((d) => d.data())
+  const baris = Object.entries(pemantauan.temuan || {}).map(([asetId, t]) => ({ asetId, jenis: [t.jenis] }))
+  const baru = penertibanBaru(baris, ada)
+  const b = writeBatch(db)
+  b.update(doc(db, 'satker', satker.id, 'pemantauan', pemantauan.id), { status: 'selesai', baNomor, updatedAt: serverTimestamp() })
+  baru.forEach((p, i) => b.set(doc(db, 'satker', satker.id, 'penertiban', `${pemantauan.id}-${p.asetId}`), {
+    nomor: nomorPenertiban(satker.kode, pemantauan.nomor || pemantauan.id, i), asetId: p.asetId, jenisTemuan: p.jenisTemuan,
+    sumber: { tipe: 'pemantauan', id: pemantauan.id }, status: 'terbuka', bentuk: null, surat: null,
+    riwayat: [riwayatWasdal(aktor, 'buat')], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }))
+  await b.commit()
+  return { penertiban: baru.length }
+}
+
+// ---------------------------------------------------------------- Penilaian proses (R4c)
+/** Data proses satu satker: ringkasan tiket (+ dokumen terunggah) dan laporan wasdal per periode kelas. */
+export async function muatDataProses(satkerId, periode) {
+  const ambil = async (...p) => (await getDocs(collection(db, ...p))).docs.map((d) => ({ id: d.id, ...d.data() }))
+  const [tiket, lampiran, laporan] = await Promise.all([
+    ambil('satker', satkerId, 'tiket'),
+    getDocs(query(collection(db, 'satker', satkerId, 'lampiran'), where('induk.tipe', '==', 'tiket'))).then((q) => q.docs.map((d) => d.data())),
+    ambil('satker', satkerId, 'laporanWasdal'),
+  ])
+  const ringkas = await Promise.all(tiket.map(async (t) => ({
+    ...ringkasTiket(t, await ambil('satker', satkerId, 'tiket', t.id, 'log')),
+    dokumen: lampiran.filter((l) => l.induk?.id === t.id).map((l) => l.jenisDokumen).filter(Boolean),
+  })))
+  const lap = Object.fromEntries(laporan.map((l) => [l.id, l]))
+  const laporanWasdal = periode
+    .filter((p) => lap[p.id]?.dikirimPada || tahapPeriode(p) === 'lewat_batas')
+    .map((p) => ({ dikirimPada: lap[p.id]?.dikirimPada || null, tepatWaktu: !!lap[p.id]?.tepatWaktu }))
+  return { tiket: ringkas, laporanWasdal, proses: skorProses({ tiket: ringkas, laporanWasdal }) }
 }

@@ -4,10 +4,12 @@ import { BookOpenCheck, Calculator, CheckCircle2, Eye, EyeOff, Plus, Save, Spark
 import { db } from '../lib/firebase.js'
 import { useAuth } from '../lib/auth.jsx'
 import { useCollection, useDoc } from '../lib/hooks.js'
-import { simpanNilai, simpanSkenario } from '../lib/db.js'
-import { JENIS_TRANSAKSI, KONDISI, rupiah, tanggalID } from '../lib/bmn.js'
+import { muatDataProses, simpanNilai, simpanSkenario } from '../lib/db.js'
+import { JENIS_TRANSAKSI, JENIS_USULAN, KONDISI, rupiah, tanggalID } from '../lib/bmn.js'
 import { SUMBER_RUBRIK, nilaiSkenario, templatSkenario } from '../lib/penilaian.js'
 import { skorKepatuhan, temuanWasdal } from '../lib/wasdal.js'
+import { skorAnalis } from '../lib/penilaianProses.js'
+import { dokumenWajib } from '../lib/pengelolaan.js'
 import PilihKode from '../components/PilihKode.jsx'
 import { Alert, Badge, Button, Card, Field, Input, Kosong, Modal, PageHeader, Select, Table, Tabs, Td, Textarea, TombolEkspor } from '../components/ui.jsx'
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
@@ -15,6 +17,9 @@ import { useKonfirmasi, useToast } from '../components/umpan.jsx'
 const STATUS = { draft: ['slate', 'Draf'], terbit: ['teal', 'Terbit'], ditutup: ['amber', 'Ditutup'] }
 const StatusSkenario = ({ s }) => <Badge tone={STATUS[s]?.[0] || 'slate'}>{STATUS[s]?.[1] || s}</Badge>
 const opsiJenis = Object.entries(JENIS_TRANSAKSI).map(([value, v]) => ({ value, label: v.nama }))
+const opsiUsulan = Object.entries(JENIS_USULAN).map(([value, v]) => ({ value, label: `${v.grup} — ${v.nama}` }))
+
+
 const butuhNilai = (j) => JENIS_TRANSAKSI[j]?.kelompok === 'tambah' || ['pengembangan_nilai', 'koreksi_nilai'].includes(j)
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
 
@@ -73,6 +78,7 @@ function SoalMahasiswa({ s, satkerId }) {
             <Badge tone="teal">{nilai.huruf}</Badge>
           </div>
           <TabelRubrik rubrik={nilai.rubrik || []} />
+          {nilai.proses && (nilai.rubrik || []).some((r) => r.sumber === 'proses') && <div className="mt-3"><RincianProses p={nilai.proses} /></div>}
           {nilai.catatan && <p className="mt-3 text-sm text-slate-700"><b>Catatan dosen:</b> {nilai.catatan}</p>}
         </div>
       )}
@@ -88,10 +94,21 @@ const fmtKriteria = (k, v) => {
   return String(v)
 }
 
+function RincianProses({ p }) {
+  return (
+    <div className="rounded-xl bg-slate-50 p-3 text-sm">
+      <p className="font-medium text-slate-700">Skor proses: {p.skor ?? '—'}</p>
+      <ul className="mt-1 space-y-0.5 text-xs text-slate-600">
+        {p.komponen.map((k) => <li key={k.kode}>{k.nama}: <b>{k.skor ?? '—'}</b> <span className="text-slate-400">({k.ket})</span></li>)}
+      </ul>
+    </div>
+  )
+}
+
 function UmpanLangkah({ h }) {
   return (
     <div className="mt-2">
-      <p className="text-xs font-medium text-slate-500">Skor langkah: {Math.round(h.skor * 100)}%{!h.transaksiId && ' — transaksi tidak ditemukan'}</p>
+      <p className="text-xs font-medium text-slate-500">Skor langkah: {Math.round(h.skor * 100)}%{h.tipe === 'tiket' ? (!h.tiketId && ' — tiket usulan tidak ditemukan') : (!h.transaksiId && ' — transaksi tidak ditemukan')}</p>
       <ul className="mt-1 grid gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2">
         {(h.kriteria || []).map((k) => (
           <li key={k.nama} className={`flex items-start gap-1 ${k.ok ? 'text-brand-700' : 'text-rose-700'}`}>
@@ -182,7 +199,7 @@ function Editor({ id, kelasId, awal, onSimpan }) {
 
   async function simpan() {
     if (!f.judul.trim()) return toast.galat('Judul skenario wajib diisi.')
-    if (f.status !== 'draft' && f.langkah.some((l) => !f.kunci[l.id]?.jenis)) return toast.galat('Lengkapi kunci setiap langkah sebelum menerbitkan.')
+    if (f.status !== 'draft' && f.langkah.some((l) => !(f.kunci[l.id]?.tipe === 'tiket' ? f.kunci[l.id]?.jenisUsulan : f.kunci[l.id]?.jenis))) return toast.galat('Lengkapi kunci setiap langkah sebelum menerbitkan.')
     setProses(true)
     try {
       const { kunci, id: _i, createdAt: _c, updatedAt: _u, dosenUid: _d, ...data } = f
@@ -242,7 +259,20 @@ function Editor({ id, kelasId, awal, onSimpan }) {
                   <Field label="Bobot"><Input type="number" min="1" value={l.bobot} onChange={(e) => ubahLangkah(i, { bobot: e.target.value })} /></Field>
                 </div>
                 <div className="mt-3 rounded-lg bg-amber-50/60 p-3 ring-1 ring-inset ring-amber-200/70">
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800">Kunci jawaban</p>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">Kunci jawaban</p>
+                    <Select className="w-56" value={k.tipe || 'transaksi'} onChange={(e) => set('kunci', { ...f.kunci, [l.id]: e.target.value === 'tiket' ? { tipe: 'tiket' } : {} })}
+                      options={[{ value: 'transaksi', label: 'Transaksi BMN' }, { value: 'tiket', label: 'Tiket usulan pengelolaan' }]} />
+                  </div>
+                  {k.tipe === 'tiket' ? (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Field label="Jenis usulan" className="sm:col-span-2"><Select value={k.jenisUsulan || ''} onChange={(e) => ubahKunci(l.id, { jenisUsulan: e.target.value })} placeholder="— pilih —" options={opsiUsulan} /></Field>
+                      <Field label="Batas diajukan ke Pengelola Barang"><Input type="date" value={k.batas || ''} onChange={(e) => ubahKunci(l.id, { batas: e.target.value })} /></Field>
+                      <Field label="Kode barang sasaran"><PilihKode value={k.target?.kodeBarang || ''} onChange={(v) => ubahKunci(l.id, { target: { ...k.target, kodeBarang: v } })} /></Field>
+                      <Field label="NUP sasaran"><Input type="number" min="1" value={k.target?.nup || ''} onChange={(e) => ubahKunci(l.id, { target: { ...k.target, nup: Number(e.target.value) } })} /></Field>
+                      {k.jenisUsulan && <p className="text-xs text-slate-600 sm:col-span-3">Dokumen permohonan yang diperiksa: {dokumenWajib(k.jenisUsulan, 'permohonan').join(', ')}. Dinilai dari tiket, log status, dan dokumen terunggah.</p>}
+                    </div>
+                  ) : (
                   <div className="grid gap-3 sm:grid-cols-3">
                     <Field label="Jenis transaksi"><Select value={k.jenis || ''} onChange={(e) => ubahKunci(l.id, { jenis: e.target.value })} placeholder="— pilih —" options={opsiJenis} /></Field>
                     <Field label="Tanggal"><Input type="date" value={k.tanggal || ''} onChange={(e) => ubahKunci(l.id, { tanggal: e.target.value })} /></Field>
@@ -258,6 +288,7 @@ function Editor({ id, kelasId, awal, onSimpan }) {
                     {butuhNilai(k.jenis) && <Field label="Nilai (Rp)"><Input type="number" min="0" value={k.nilai ?? ''} onChange={(e) => ubahKunci(l.id, { nilai: e.target.value === '' ? '' : Number(e.target.value) })} /></Field>}
                     {k.jenis === 'koreksi_kondisi' && <Field label="Kondisi baru"><Select value={k.kondisiBaru || ''} onChange={(e) => ubahKunci(l.id, { kondisiBaru: e.target.value })} placeholder="— pilih —" options={Object.entries(KONDISI).map(([value, label]) => ({ value, label }))} /></Field>}
                   </div>
+                  )}
                 </div>
               </li>
             )
@@ -282,6 +313,8 @@ function Penilaian({ s }) {
   const [wasdal, setWasdal] = useState({})
   const [proses, setProses] = useState(false)
   const [detail, setDetail] = useState(null)
+  const [analis, setAnalis] = useState(null) // uid -> skorAnalis
+  const opsiNilai = (w, m) => ({ manual: m || {}, skorWasdal: w.skor, skorProses: w.proses.skor, tiket: w.tiket, aset: w.aset })
 
   const simpanan = useMemo(() => Object.fromEntries(tersimpan.map((n) => [n.id, n])), [tersimpan])
   useEffect(() => {
@@ -298,17 +331,20 @@ function Penilaian({ s }) {
     try {
       const out = {}
       const ws = {}
+      const periode = (await getDocs(collection(db, 'kelas', s.kelasId, 'periodeWasdal'))).docs.map((d) => ({ id: d.id, ...d.data() }))
       for (const st of satker) {
-        const [a, t] = await Promise.all([
+        const [a, t, pr] = await Promise.all([
           getDocs(collection(db, 'satker', st.id, 'aset')),
           getDocs(collection(db, 'satker', st.id, 'transaksi')),
+          muatDataProses(st.id, periode),
         ])
         const aset = a.docs.map((d) => ({ id: d.id, ...d.data() }))
         const trx = t.docs.map((d) => ({ id: d.id, ...d.data() }))
-        ws[st.id] = { aset, trx, skor: skorKepatuhan(temuanWasdal({ aset, transaksi: trx, ref })) }
-        out[st.id] = nilaiSkenario(s, kunci.langkah, trx, { manual: manual[st.id] || {}, skorWasdal: ws[st.id].skor })
+        ws[st.id] = { aset, trx, skor: skorKepatuhan(temuanWasdal({ aset, transaksi: trx, ref })), ...pr }
+        out[st.id] = { ...nilaiSkenario(s, kunci.langkah, trx, opsiNilai(ws[st.id], manual[st.id])), proses: pr.proses }
       }
       setWasdal(ws)
+      setAnalis(skorAnalis(Object.values(ws).flatMap((w) => w.tiket)))
       setHasil(out)
       toast.info(`Nilai ${satker.length} satker dihitung. Periksa, lalu simpan.`)
     } catch (e) {
@@ -323,7 +359,7 @@ function Penilaian({ s }) {
     const m = { ...(manual[satkerId] || {}), [rubrikId]: v }
     setManual({ ...manual, [satkerId]: m })
     if (wasdal[satkerId] && kunci) {
-      setHasil((h) => ({ ...h, [satkerId]: nilaiSkenario(s, kunci.langkah, wasdal[satkerId].trx, { manual: m, skorWasdal: wasdal[satkerId].skor }) }))
+      setHasil((h) => ({ ...h, [satkerId]: { ...nilaiSkenario(s, kunci.langkah, wasdal[satkerId].trx, opsiNilai(wasdal[satkerId], m)), proses: wasdal[satkerId].proses } }))
     }
   }
 
@@ -335,7 +371,7 @@ function Penilaian({ s }) {
     if (terbit && !(await konfirmasi({ judul: 'Terbitkan nilai ke mahasiswa?', pesan: 'Mahasiswa dapat melihat nilai, skor per rubrik, dan umpan balik tiap langkah (termasuk jawaban yang seharusnya).', ya: 'Terbitkan' }))) return
     const target = ids.length ? ids : Object.keys(simpanan)
     const data = Object.fromEntries(target.map((id) => [id, {
-      ...(hasil[id] ? { total: hasil[id].total, huruf: hasil[id].huruf, lengkap: hasil[id].lengkap, rubrik: hasil[id].rubrik, langkah: hasil[id].langkah } : {}),
+      ...(hasil[id] ? { total: hasil[id].total, huruf: hasil[id].huruf, lengkap: hasil[id].lengkap, rubrik: hasil[id].rubrik, langkah: hasil[id].langkah, proses: hasil[id].proses } : {}),
       manual: manual[id] || {},
       catatan: catatan[id] || '',
       ...(terbit !== undefined ? { terbit } : {}),
@@ -360,10 +396,10 @@ function Penilaian({ s }) {
       },
       {
         judul: `Rincian per langkah — ${s.judul}`, sheet: 'Rincian langkah',
-        kolom: [{ label: 'Satker' }, ...(s.langkah || []).map((l, i) => ({ label: `Langkah ${i + 1} (%)`, tipe: 'angka' })), { label: 'Skor wasdal', tipe: 'angka' }],
+        kolom: [{ label: 'Satker' }, ...(s.langkah || []).map((l, i) => ({ label: `Langkah ${i + 1} (%)`, tipe: 'angka' })), { label: 'Skor wasdal', tipe: 'angka' }, { label: 'Skor proses', tipe: 'angka' }],
         baris: urut.map((st) => {
           const n = tampil(st.id)
-          return [`${st.kode} ${st.nama}`, ...(s.langkah || []).map((l) => { const h = n?.langkah?.find((x) => x.id === l.id); return h ? Math.round(h.skor * 100) : '' }), n?.rubrik?.find((r) => r.sumber === 'wasdal')?.skor ?? '']
+          return [`${st.kode} ${st.nama}`, ...(s.langkah || []).map((l) => { const h = n?.langkah?.find((x) => x.id === l.id); return h ? Math.round(h.skor * 100) : '' }), n?.rubrik?.find((r) => r.sumber === 'wasdal')?.skor ?? '', n?.proses?.skor ?? '']
         }),
       },
     ]
@@ -408,6 +444,25 @@ function Penilaian({ s }) {
         })}
       </Table>
       {rubrikManual.length > 0 && <p className="mt-3 text-xs text-slate-500">Kolom {rubrikManual.map((r) => r.kode).join(', ')} diisi dosen (0–100). Rubrik yang belum diisi tidak ikut dihitung.</p>}
+      {analis && (
+        <div className="mt-6">
+          <h4 className="mb-2 text-sm font-semibold text-slate-700">Kinerja analis KPKNL (mahasiswa yang ditugaskan)</h4>
+          <Table head={['Mahasiswa', { label: 'Tiket dianalisis', right: true }, { label: 'Rata-rata jam', right: true }, { label: 'Kecepatan', right: true }, { label: 'Ketepatan', right: true }, { label: 'Skor', right: true }]}
+            empty={Object.keys(analis).length ? null : 'Belum ada tiket yang selesai dianalisis.'}>
+            {Object.entries(analis).map(([u, a]) => {
+              const m = users.find((x) => x.id === u)
+              return (
+                <tr key={u}>
+                  <Td>{m ? `${m.nama} (${m.nim || '-'})` : u}</Td>
+                  <Td right>{a.jumlah}</Td><Td right>{a.rataJam}</Td><Td right>{a.kecepatan}</Td><Td right>{a.ketepatan}</Td>
+                  <Td right className="font-semibold">{a.skor}</Td>
+                </tr>
+              )
+            })}
+          </Table>
+          <p className="mt-1.5 text-xs text-slate-500">Kecepatan: 100 bila analisis ≤ 24 jam, turun linear hingga 0 pada 7 hari. Ketepatan: persentase tiket tanpa pengembalian dari koordinator. Dapat dipakai sebagai nilai manual.</p>
+        </div>
+      )}
 
       <Modal open={!!detail} onClose={() => setDetail(null)} wide title={detail ? `Rincian penilaian — ${detail.kode} ${detail.nama}` : ''}>
         {detail && (() => {
@@ -425,6 +480,7 @@ function Penilaian({ s }) {
                   )
                 })}
               </ol>
+              {n?.proses && <RincianProses p={n.proses} />}
               <Field label="Catatan untuk satker (tampil bersama nilai)"><Textarea value={catatan[detail.id] || ''} onChange={(e) => setCatatan({ ...catatan, [detail.id]: e.target.value })} /></Field>
               <p className="text-xs text-slate-500">Catatan tersimpan saat Anda menekan Simpan atau Terbitkan.</p>
               {wasdal[detail.id] && <p className="text-xs text-slate-500">Skor wasdal saat dihitung: {wasdal[detail.id].skor} · {wasdal[detail.id].trx.length} transaksi · nilai aset {rupiah(wasdal[detail.id].aset.reduce((x, a) => x + (a.status !== 'dihapus' ? a.nilai : 0), 0))}</p>}

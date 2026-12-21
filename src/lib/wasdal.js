@@ -123,12 +123,12 @@ export function temuanWasdal({ aset = [], transaksi = [], usulan = [], inventari
   })
 
   // 10. Kelengkapan dokumen kendaraan
-  const aabKurang = aktif.filter((a) => cariKode(a.kodeBarang)?.kib === 'aab' && (!a.kib?.nopol || !a.kib?.bpkb))
+  const aabKurang = aktif.filter((a) => cariKode(a.kodeBarang)?.kib === 'aab' && (!a.kib?.nopol || !a.kib?.bpkb || (a.kib?.stnkBerlaku && a.kib.stnkBerlaku < hariIni)))
   tambah({
     kode: 'AAB_DOKUMEN', tingkat: 'sedang', tautan: '/aset', asetIds: ids(aabKurang),
     judul: 'Dokumen kepemilikan kendaraan belum lengkap',
-    uraian: `${aabKurang.length} kendaraan tanpa nomor polisi atau BPKB di KIB.`,
-    rekomendasi: 'Lengkapi KIB alat angkutan bermotor dan simpan BPKB sebagai dokumen kepemilikan.',
+    uraian: `${aabKurang.length} kendaraan tanpa nomor polisi/BPKB di KIB atau STNK-nya sudah habis masa berlaku.`,
+    rekomendasi: 'Lengkapi KIB alat angkutan bermotor, simpan BPKB sebagai dokumen kepemilikan, dan perpanjang STNK.',
     dasar: 'PMK 181/2016 — Kartu Identitas Barang',
   })
 
