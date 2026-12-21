@@ -541,3 +541,77 @@ describe('tiket usulan pengelolaan: permohonan → penetapan (SK) → tindak lan
     assert.equal((await getDoc(doc(db, 'satker', s1.id, 'aset', laptop.id))).data().statusPenggunaan, 'dimanfaatkan')
   })
 })
+
+describe('laporan wasdal periodik → konsolidasi → penertiban (R4c)', () => {
+  test('dosen buka periode; satker generate, isi, kirim (waktu server); dosen kembalikan & terima; penertiban selesai', async () => {
+    const { temuanWasdal } = await import('../../src/lib/wasdal.js')
+    const { konsolidasi } = await import('../../src/lib/wasdalPeriodik.js')
+    const hari = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
+    const dsn = { uid: uid.dosen, nama: 'Dr. Dosen' }
+    const op = { uid: uid.mhs1, nama: 'Mahasiswa Satu' }
+
+    await masuk('dosen')
+    const pid = await lib.simpanPeriodeWasdal(s1.kelasId, null, { nama: 'Semester I', jenis: 'semester1', tahun: 2027, tglGenerate: hari(2), batasKirim: hari(9) })
+    const bacaP = async () => ({ id: pid, ...(await getDoc(doc(db, 'kelas', s1.kelasId, 'periodeWasdal', pid))).data() })
+
+    await masuk('mhs1')
+    let periode = await bacaP()
+    const satDoc = { id: s1.id, ...(await getDoc(doc(db, 'satker', s1.id))).data() }
+    await lib.buatLaporanWasdal({ satkerId: s1.id, periode, kelasId: s1.kelasId, aktor: op })
+    const bacaL = async () => (await getDoc(doc(db, 'satker', s1.id, 'laporanWasdal', pid))).data()
+    const { barisOtomatis } = await import('../../src/lib/wasdalPeriodik.js')
+    const asetS1 = await ambil('satker', s1.id, 'aset')
+    const temuan = temuanWasdal({ aset: asetS1, transaksi: await ambil('satker', s1.id, 'transaksi'), ref: REFERENSI_DEFAULT })
+    const target = asetS1.find((a) => a.status === 'aktif' && !barisOtomatis(temuan)[a.id])
+    assert.ok(target, 'butuh aset tanpa temuan sistem')
+    await lib.tambahManualWasdal({ satkerId: s1.id, periode, asetId: target.id, jenis: 'FISIK_TIDAK_DITEMUKAN', keterangan: 'Tidak ada di ruang' })
+    await assert.rejects(lib.generateLaporanWasdal({ satkerId: s1.id, periode, laporan: await bacaL(), temuan: [], aktor: op }), /Belum memasuki/)
+
+    await masuk('dosen') // majukan periode: tanggal generate hari ini
+    await lib.simpanPeriodeWasdal(s1.kelasId, pid, { nama: 'Semester I', jenis: 'semester1', tahun: 2027, tglGenerate: hari(-1), batasKirim: hari(7) })
+    await masuk('mhs1')
+    periode = await bacaP()
+    await assert.rejects(lib.tambahManualWasdal({ satkerId: s1.id, periode, asetId: 'x', jenis: 'LAINNYA' }), /sebelum tanggal generate/)
+    await lib.generateLaporanWasdal({ satkerId: s1.id, periode, laporan: await bacaL(), temuan, aktor: op })
+    let lap = await bacaL()
+    assert.ok(lap.digenerate)
+    const ids = [...new Set([...Object.keys(lap.otomatis), ...Object.keys(lap.manual)])]
+    assert.ok(ids.includes(target.id))
+    await assert.rejects(lib.kirimLaporanWasdal({ satker: satDoc, periode, laporan: lap, aktor: op }), /belum diisi/)
+    for (const a of ids) await lib.simpanIsianWasdal({ satkerId: s1.id, periodeId: pid, asetId: a, isian: { administrasi: 'proses', lapangan: 'ada_baik', rencana: 'koreksi_pembukuan' } })
+    const { penertiban } = await lib.kirimLaporanWasdal({ satker: satDoc, periode, laporan: await bacaL(), aktor: op })
+    assert.equal(penertiban, ids.length)
+    lap = await bacaL()
+    assert.equal(lap.status, 'dikirim')
+    assert.equal(lap.tepatWaktu, true)
+
+    await masuk('dosen')
+    const kons = konsolidasi([satDoc, { id: s2.id, kode: '02', nama: 'Satker 2' }], { [s1.id]: lap }, periode)
+    assert.equal(kons.sudahKirim, 1)
+    assert.equal(kons.tepat, 1)
+    await assert.rejects(lib.putuskanLaporanWasdal({ satkerId: s1.id, periodeId: pid, terima: false, catatan: '', aktor: dsn }), /Alasan/)
+    await lib.putuskanLaporanWasdal({ satkerId: s1.id, periodeId: pid, terima: false, catatan: 'Lengkapi rencana TL', aktor: dsn })
+    await masuk('mhs1')
+    await lib.simpanIsianWasdal({ satkerId: s1.id, periodeId: pid, asetId: target.id, isian: { administrasi: 'proses', lapangan: 'tidak_ditemukan', rencana: 'usul_penghapusan' } })
+    await lib.kirimLaporanWasdal({ satker: satDoc, periode, laporan: await bacaL(), aktor: op })
+    await masuk('dosen')
+    await lib.putuskanLaporanWasdal({ satkerId: s1.id, periodeId: pid, terima: true, catatan: '', aktor: dsn })
+    assert.equal((await bacaL()).status, 'diterima')
+
+    await masuk('mhs1')
+    const pnt = (await ambil('satker', s1.id, 'penertiban')).find((p) => p.asetId === target.id)
+    assert.deepEqual(pnt.jenisTemuan, ['FISIK_TIDAK_DITEMUKAN'])
+    assert.equal((await ambil('satker', s1.id, 'penertiban')).length, ids.length) // kirim ulang tidak menggandakan
+    await assert.rejects(lib.simpanPenertiban({ satkerId: s1.id, penertiban: pnt, patch: {}, selesai: true, aktor: op }), /Bentuk penertiban/)
+    await lib.simpanPenertiban({ satkerId: s1.id, penertiban: pnt, patch: { bentuk: 'penghapusan', surat: { nomor: 'ST-1/2027', tanggal: hari(0) } }, selesai: true, temuan, aktor: op })
+    assert.equal((await getDoc(doc(db, 'satker', s1.id, 'penertiban', pnt.id))).data().status, 'selesai')
+    const sistem = (await ambil('satker', s1.id, 'penertiban')).find((p) => p.jenisTemuan.some((j) => !j.startsWith('FISIK') && j !== 'LAINNYA'))
+    if (sistem) await assert.rejects(lib.simpanPenertiban({ satkerId: s1.id, penertiban: sistem, patch: { bentuk: 'koreksi_pembukuan', surat: { nomor: 'ST-2' } }, selesai: true, temuan, aktor: op }), /masih muncul/)
+
+    await masuk('dosen')
+    const mid = await lib.simpanPemantauan({ satker: satDoc, id: null, data: { nomor: 'PMT-1', judul: 'Pemantauan insidentil', tim: ['Dr. Dosen'], tanggal: hari(0), temuan: { [target.id]: { jenis: 'DIKUASAI_PIHAK_LAIN', uraian: 'Dipakai unit lain' } } } })
+    const pm = { id: mid, ...(await getDoc(doc(db, 'satker', s1.id, 'pemantauan', mid))).data() }
+    const hasil = await lib.selesaikanPemantauan({ satker: satDoc, pemantauan: pm, baNomor: 'BA-PMT-1', aktor: dsn })
+    assert.equal(hasil.penertiban, 1) // penertiban lama aset itu sudah selesai
+  })
+})

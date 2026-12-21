@@ -108,6 +108,12 @@ service cloud.firestore {
 
     match /{path=**}/penugasan/{uid} { allow read: if isStaff(); }
     // Penugasan peran per kelas (analis KPKNL beserta satker yang ditanganinya); hanya dosen yang menulis.
+    // Periode laporan wasdal (dibuka dosen): tglGenerate/batasKirim + generateAt/batasAt (Timestamp, WIB).
+    match /kelas/{k}/periodeWasdal/{p} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+
     match /kelas/{k}/penugasan/{uid} {
       allow read: if isStaff() || (signedIn() && request.auth.uid == uid);
       allow write: if isStaff();
@@ -176,6 +182,52 @@ service cloud.firestore {
           && request.resource.data.dibuatOleh == request.auth.uid);
         allow update: if isStaff();
         allow delete: if false;
+      }
+
+      // Laporan Wasdal periodik satker (id = id periode). Aset manual hanya dapat ditambah sebelum generateAt;
+      // baris otomatis diisi sekali setelah generateAt; waktu & ketepatan kirim memakai request.time.
+      match /laporanWasdal/{p} {
+        function periode() { return get(/databases/$(database)/documents/kelas/$(satkerDoc(s).kelasId)/periodeWasdal/$(p)).data; }
+        function manualTetap() { return request.resource.data.get('manual', {}).keys().hasOnly(resource.data.get('manual', {}).keys()); }
+        allow read: if isStaff() || isMember(s);
+        allow create: if isMember(s)
+          && request.resource.data.status == 'draft'
+          && request.resource.data.periodeId == p
+          && !('otomatis' in request.resource.data) && !('dikirimPada' in request.resource.data)
+          && (request.time < periode().generateAt || request.resource.data.get('manual', {}).size() == 0);
+        allow update: if (isStaff()
+            && resource.data.status == 'dikirim'
+            && request.resource.data.status in ['dikembalikan', 'diterima']
+            && berubah().hasOnly(['status', 'catatanPB', 'riwayat', 'updatedAt']))
+          || (isMember(s)
+            && resource.data.status in ['draft', 'dikembalikan']
+            && berubah().hasOnly(['manual', 'otomatis', 'digenerate', 'isian', 'status', 'dikirimPada', 'tepatWaktu', 'riwayat', 'updatedAt'])
+            && (request.time < periode().generateAt || manualTetap())
+            && (!berubah().hasAny(['otomatis', 'digenerate'])
+                || (request.time >= periode().generateAt && resource.data.get('otomatis', null) == null
+                    && request.resource.data.digenerate == request.time))
+            && ((request.resource.data.status == resource.data.status && !berubah().hasAny(['dikirimPada', 'tepatWaktu']))
+                || (request.resource.data.status == 'dikirim'
+                    && request.resource.data.get('otomatis', null) != null
+                    && request.resource.data.dikirimPada == request.time
+                    && request.resource.data.tepatWaktu == (request.time <= periode().batasAt))));
+        allow delete: if false;
+      }
+
+      // Penertiban BMN satker: dibentuk dari laporan wasdal/pemantauan; tidak dihapus.
+      match /penertiban/{id} {
+        allow read: if isStaff() || isMember(s);
+        allow create: if (isStaff() || isMember(s)) && request.resource.data.status == 'terbuka';
+        allow update: if (isStaff() || isMember(s)) && resource.data.status != 'selesai'
+          && request.resource.data.status in ['terbuka', 'proses', 'selesai']
+          && !berubah().hasAny(['asetId', 'jenisTemuan', 'sumber', 'nomor']);
+        allow delete: if false;
+      }
+
+      // Pemantauan (insidentil) oleh Pengguna Barang (dosen); satker membaca.
+      match /pemantauan/{id} {
+        allow read: if isStaff() || isMember(s);
+        allow write: if isStaff();
       }
 
       // Nomor urut tiket per modul per tahun: hanya naik satu.

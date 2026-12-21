@@ -7,7 +7,8 @@ import { useCollection } from '../lib/hooks.js'
 import { TINGKAT, skorKepatuhan, temuanWasdal } from '../lib/wasdal.js'
 import { tanggalID } from '../lib/bmn.js'
 import PerluSatker from '../components/PerluSatker.jsx'
-import { Badge, Button, Card, PageHeader, TombolEkspor } from '../components/ui.jsx'
+import { Badge, Button, Card, PageHeader, Tabs, TombolEkspor } from '../components/ui.jsx'
+import { Konsolidasi, LaporanPeriodik, Pemantauan, Penertiban } from './WasdalPeriodik.jsx'
 import { labelAset } from './Aset.jsx'
 
 export const TONE_TINGKAT = { tinggi: 'rose', sedang: 'amber', rendah: 'blue' }
@@ -23,13 +24,19 @@ export function useWasdal() {
 }
 
 export default function Wasdal() {
+  const { isStaff } = useAuth()
+  const [tab, setTab] = useState('sistem')
+  const tabs = [['sistem', 'Pemantauan oleh Sistem'], ['laporan', 'Laporan periodik'], ['penertiban', 'Penertiban'], ['pemantauan', 'Pemantauan insidentil']]
+  if (isStaff) tabs.push(['konsolidasi', 'Konsolidasi Pengguna Barang'])
+  const isi = { sistem: <Isi />, laporan: <LaporanPeriodik />, penertiban: <Penertiban />, pemantauan: <Pemantauan /> }
   return (
     <>
       <PageHeader
         title="Pengawasan & Pengendalian"
-        desc="Pemantauan otomatis atas pembukuan, kelengkapan dokumen, penggunaan, dan penghapusan BMN satker. Temuan diperbarui setiap kali data berubah."
+        desc="Pemantauan otomatis atas pembukuan, kelengkapan dokumen, penggunaan, dan penghapusan BMN satker; laporan wasdal periodik, penertiban, dan pemantauan insidentil."
       />
-      <PerluSatker><Isi /></PerluSatker>
+      <Tabs items={tabs} value={tab} onChange={setTab} />
+      {tab === 'konsolidasi' ? <Konsolidasi /> : <PerluSatker>{isi[tab]}</PerluSatker>}
     </>
   )
 }

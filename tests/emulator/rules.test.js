@@ -555,3 +555,59 @@ describe('pengelolaan tiga tahap (R4b)', () => {
     await assertSucceeds(mhs1().doc('satker/s1/sk/baru1').get())
   })
 })
+
+describe('laporan wasdal periodik (R4c)', () => {
+  const TS = firebase.firestore.Timestamp
+  const jam = 3600 * 1000
+  const periode = (generateMs, batasMs) => ({ nama: 'Smt I', generateAt: TS.fromMillis(generateMs), batasAt: TS.fromMillis(batasMs) })
+  const ts = FieldValue.serverTimestamp
+  const lap = (extra = {}) => ({ periodeId: 'p1', kelasId: 'k1', status: 'draft', manual: {}, isian: {}, ...extra })
+
+  test('periode hanya ditulis dosen; manual hanya sebelum tanggal generate', async () => {
+    await assertFails(mhs1().doc('kelas/k1/periodeWasdal/p1').set(periode(Date.now() + jam, Date.now() + 2 * jam)))
+    await assertSucceeds(dosen().doc('kelas/k1/periodeWasdal/p1').set(periode(Date.now() + jam, Date.now() + 2 * jam)))
+    await assertSucceeds(mhs1().doc('satker/s1/laporanWasdal/p1').set(lap({ manual: { a1: { jenis: ['LAINNYA'] } } })))
+    await assertFails(mhs1().doc('satker/s1/laporanWasdal/p1').update({ otomatis: {}, digenerate: ts() })) // belum waktunya generate
+    // pindahkan tanggal generate ke masa lalu
+    await dosen().doc('kelas/k1/periodeWasdal/p1').set(periode(Date.now() - jam, Date.now() + jam))
+    await assertFails(mhs1().doc('satker/s1/laporanWasdal/p1').update({ 'manual.a2': { jenis: ['LAINNYA'] } }))
+    await assertSucceeds(mhs1().doc('satker/s1/laporanWasdal/p1').update({ 'manual.a1': FieldValue.delete() }))
+    await assertFails(mhs1().doc('satker/s1/laporanWasdal/p1').update({ otomatis: {}, digenerate: TS.fromMillis(0) }))
+    await assertSucceeds(mhs1().doc('satker/s1/laporanWasdal/p1').update({ otomatis: { a1: { jenis: ['RB_AKTIF'] } }, digenerate: ts() }))
+    await assertFails(mhs1().doc('satker/s1/laporanWasdal/p1').update({ otomatis: {}, digenerate: ts() })) // generate sekali
+    await assertFails(mhs2().doc('satker/s1/laporanWasdal/p1').get())
+    await assertFails(mhs1().doc('satker/s1/laporanWasdal/p1').delete())
+  })
+
+  test('ketepatan waktu kirim memakai waktu server; dosen mengembalikan/menerima', async () => {
+    await env.withSecurityRulesDisabled((c) => Promise.all([
+      c.firestore().doc('kelas/k1/periodeWasdal/p1').set(periode(Date.now() - 2 * jam, Date.now() - jam)), // batas lewat
+      c.firestore().doc('satker/s1/laporanWasdal/p1').set(lap({ otomatis: {} })),
+    ]))
+    const r = mhs1().doc('satker/s1/laporanWasdal/p1')
+    await assertFails(r.update({ status: 'dikirim', dikirimPada: ts(), tepatWaktu: true })) // palsu
+    await assertFails(r.update({ status: 'dikirim', dikirimPada: TS.fromMillis(0), tepatWaktu: false }))
+    await assertFails(r.update({ status: 'diterima' }))
+    await assertSucceeds(r.update({ status: 'dikirim', dikirimPada: ts(), tepatWaktu: false }))
+    await assertFails(r.update({ isian: { a1: {} } })) // terkunci setelah kirim
+    await assertFails(mhs1().doc('satker/s1/laporanWasdal/p1').update({ status: 'diterima' }))
+    await assertFails(dosen().doc('satker/s1/laporanWasdal/p1').update({ status: 'dikembalikan', isian: { a9: 1 } }))
+    await assertSucceeds(dosen().doc('satker/s1/laporanWasdal/p1').update({ status: 'dikembalikan', catatanPB: 'lengkapi' }))
+    await assertSucceeds(r.update({ isian: { a1: { administrasi: 'sudah' } } }))
+    await assertFails(r.update({ tepatWaktu: true })) // tidak dapat diubah tanpa kirim ulang
+  })
+
+  test('penertiban dan pemantauan', async () => {
+    const p = mhs1().doc('satker/s1/penertiban/x1')
+    await assertFails(p.set({ asetId: 'a1', status: 'selesai' }))
+    await assertSucceeds(p.set({ asetId: 'a1', jenisTemuan: ['RB_AKTIF'], status: 'terbuka' }))
+    await assertFails(p.update({ asetId: 'a2' }))
+    await assertSucceeds(p.update({ status: 'selesai', bentuk: 'penghapusan' }))
+    await assertFails(p.update({ status: 'proses' })) // selesai final
+    await assertFails(p.delete())
+    await assertFails(mhs2().doc('satker/s1/penertiban/x1').get())
+    await assertFails(mhs1().doc('satker/s1/pemantauan/m1').set({ judul: 'x' }))
+    await assertSucceeds(dosen().doc('satker/s1/pemantauan/m1').set({ judul: 'x', status: 'berjalan' }))
+    await assertSucceeds(mhs1().doc('satker/s1/pemantauan/m1').get())
+  })
+})
