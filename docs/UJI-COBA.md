@@ -58,3 +58,23 @@ konsol browser (F12) dengan awalan `[SIMANTAP]`.
 - Hapus akun uji dari **Pengguna** bila perlu, atau biarkan sebagai satker contoh.
 - Pantau pemakaian di Console → Firestore → *Usage* (paket gratis: 50 rb baca & 20 rb tulis per hari). Catat angka
   sesudah uji kelas kecil untuk memperkirakan kebutuhan satu kelas penuh. Lampiran disimpan di Firestore (base64), jadi batasi unggahan besar.
+
+## E. Hasil uji coba pertama (21 Desember 2026)
+
+Dijalankan terhadap proyek sungguhan (database `siman`) dengan 1 dosen uji dan 3 mahasiswa uji
+di kelas terpisah "UJI COBA SIMANTAP". Dua cara: browser otomatis memakai fungsi `src/lib/db.js` asli,
+dan antarmuka dari build produksi.
+
+| Bagian | Hasil |
+|---|---|
+| Pendaftaran email/kata sandi + profil `kpb` | Lulus |
+| Keamanan sisi mahasiswa (11 uji: profil dosen, naik peran, `satkerId`, kelas, referensi, daftar users, tiket analis orang lain) | Lulus — semua ditolak/diizinkan sesuai rules |
+| Rules terbaru (termasuk R5c) terpasang | Lulus (6/6 cek rules) |
+| Langkah 2–16 (kelas & satker, data contoh + LBKP, pembelian + lampiran, isolasi satker, tiket pemusnahan sampai 9.1, RKBMN berjenjang, wasdal periodik, inventarisasi payung, konsolidasi berjenjang, skenario) | Lulus (11/11) |
+| Indeks collection group | **Belum dibuat** (6 indeks) — antrean Telaah, Tugas Saya dosen/analis, dan rekap payung tampil kosong sampai indeks dibuat |
+
+Catatan:
+- Pada `npm run dev`, Firestore SDK 11 dapat macet (`INTERNAL ASSERTION FAILED … ca9`) bila ada listener yang gagal
+  karena indeks belum ada; pemicunya StrictMode yang memasang listener dua kali. Build produksi tidak terdampak.
+- Alur yang membaca antrean lintas satker tetap berjalan (pengguna dapat membuka tiket/dokumen langsung), tetapi
+  antreannya tidak tampil sebelum indeks dibuat. Jalankan menu **Cek kesiapan** sampai "Siap dipakai".
