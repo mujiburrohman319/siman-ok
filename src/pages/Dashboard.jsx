@@ -8,14 +8,20 @@ import { useWasdal } from './Wasdal.jsx'
 import { TINGKAT, skorKepatuhan } from '../lib/wasdal.js'
 import { AKUN, akunAset, hitungPenyusutan, kelompokNeraca, rupiah } from '../lib/bmn.js'
 import PerluSatker from '../components/PerluSatker.jsx'
-import { Badge, Card, PageHeader, Stat, Table, Td } from '../components/ui.jsx'
+import { Badge, Card, PageHeader, Stat, Table, Tabs, Td } from '../components/ui.jsx'
+import { PanelFungsi, RekapTingkat } from '../components/DasborFungsi.jsx'
+import { TAB_DASBOR } from '../lib/dasbor.js'
+import { useState } from 'react'
 
 export default function Dashboard() {
-  const { profil } = useAuth()
+  const { profil, isStaff } = useAuth()
+  const [tab, setTab] = useState('ringkasan')
+  const items = [['ringkasan', 'Ringkasan'], ...TAB_DASBOR, ...(isStaff ? [['rekap', 'Rekapitulasi per tingkat']] : [])]
   return (
     <>
-      <PageHeader title={`Selamat datang, ${profil?.nama?.split(' ')[0] || ''}`} desc="Ringkasan BMN satker simulasi Anda per hari ini." />
-      <PerluSatker><Isi /></PerluSatker>
+      <PageHeader title={`Selamat datang, ${profil?.nama?.split(' ')[0] || ''}`} desc="Ringkasan BMN satker simulasi Anda per hari ini, per fungsi pengelolaan." />
+      <Tabs items={items} value={tab} onChange={setTab} />
+      {tab === 'rekap' ? <RekapTingkat /> : <PerluSatker>{tab === 'ringkasan' ? <Isi /> : <PanelFungsi tab={tab} />}</PerluSatker>}
     </>
   )
 }

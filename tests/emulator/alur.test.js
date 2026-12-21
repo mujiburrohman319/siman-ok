@@ -211,6 +211,29 @@ describe('alur SIMANTAP end-to-end', () => {
     assert.equal((await getDoc(doc(db, 'satker', s1.id, 'inventarisasi', r.id))).data().status, 'selesai')
   })
 
+  test('inventarisasi payung: dosen menurunkan ke satker, satker menyelesaikan, dosen menutup dengan laporan', async () => {
+    await masuk('dosen')
+    const draf = { judul: 'Sensus BMN 2026', jenis: 'sensus', tahun: 2026, nomorST: 'ST-9/2026', tim: [{ nama: 'Ketua', peran: 'ketua' }, { nama: 'Anggota', peran: 'anggota' }], satkerIds: [s1.id], mulai: '2026-06-01', batas: '2026-06-30' }
+    const pid = await lib.simpanPayung(s1.kelasId, null, draf)
+    let payung = { id: pid, ...(await getDoc(doc(db, 'kelas', s1.kelasId, 'inventarisasiPayung', pid))).data() }
+    assert.equal(payung.nomor, 'INV-2026-001')
+    await lib.turunkanPayung(s1.kelasId, payung)
+    await masuk('mhs1')
+    const sesi = (await ambil('satker', s1.id, 'inventarisasi')).find((x) => x.payungId === pid)
+    assert.equal(sesi.status, 'berjalan')
+    await ditolak(lib.simpanInventarisasi(s1.id, sesi.id, { batas: '2026-12-31' }))
+    await lib.simpanInventarisasi(s1.id, sesi.id, { status: 'selesai', selesaiPada: '2026-06-20T01:00:00Z', ringkasan: { diperiksa: 3, ditemukan: 3, kondisiBerubah: 0, tidakDitemukan: 0 } })
+    await masuk('dosen')
+    payung = { id: pid, ...(await getDoc(doc(db, 'kelas', s1.kelasId, 'inventarisasiPayung', pid))).data() }
+    const list = (await getDocs(query(collectionGroup(db, 'inventarisasi'), where('payungId', '==', pid)))).docs.map((d) => ({ id: d.id, satkerId: d.ref.parent.parent.id, ...d.data() }))
+    const { rekapPayung } = await import('../../src/lib/inventarisasiPayung.js')
+    const rk = rekapPayung(payung, list)
+    assert.equal(rk.semuaSelesai, true)
+    await lib.tutupPayung(s1.kelasId, payung, { nomor: 'LHI-1', tanggal: '2026-07-01' }, rk)
+    assert.equal((await getDoc(doc(db, 'kelas', s1.kelasId, 'inventarisasiPayung', pid))).data().status, 'selesai')
+    await masuk('mhs1')
+  })
+
   test('jejak audit: transaksi tidak dapat diubah, bahkan oleh dosen', async () => {
     await masuk('dosen')
     const { updateDoc, deleteDoc } = await import('firebase/firestore')

@@ -712,3 +712,45 @@ describe('R5b: RKBMN berjenjang, penelitian KPKNL, SBSK eksisting', () => {
     await assertFails(mhs1().doc('satker/s2/sbskEksisting/2027').get())
   })
 })
+
+describe('R5c: inventarisasi payung, konsolidasi wasdal berjenjang', () => {
+  beforeEach(() => env.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore()
+    await db.doc('users/es1').set({ nama: 'Es1', role: 'kpb', satkerId: 's2', kelasId: 'k1' })
+    await db.doc('kelas/k1/penugasan/es1').set({ eselon1: ['s1'] })
+    await db.doc('satker/s1/laporanWasdal/pw1').set({ status: 'dikirim', periodeId: 'pw1' })
+    await db.doc('satker/s1/inventarisasi/v1').set({ payungId: 'P1', batas: '2026-03-31', status: 'berjalan', hasil: {} })
+  }))
+  const es1 = () => env.authenticatedContext('es1').firestore()
+  const K = 'kelas/k1/konsolidasiWasdal'
+
+  test('payung: hanya dosen menulis; sesi turunan tidak dapat dilepas atau dihapus satker', async () => {
+    await assertFails(mhs1().doc('kelas/k1/inventarisasiPayung/P1').set({ status: 'draft' }))
+    await assertSucceeds(dosen().doc('kelas/k1/inventarisasiPayung/P1').set({ status: 'draft' }))
+    await assertSucceeds(mhs1().doc('kelas/k1/inventarisasiPayung/P1').get())
+    await assertFails(mhs1().doc('satker/s1/inventarisasi/v2').set({ payungId: 'P1', status: 'berjalan' }))
+    await assertSucceeds(mhs1().doc('satker/s1/inventarisasi/v2').set({ jenis: 'sensus', status: 'berjalan' }))
+    await assertSucceeds(mhs1().doc('satker/s1/inventarisasi/v1').update({ hasil: { a1: { ditemukan: true } }, status: 'selesai' }))
+    await assertFails(mhs1().doc('satker/s1/inventarisasi/v1').update({ batas: '2026-12-31' }))
+    await assertFails(mhs1().doc('satker/s1/inventarisasi/v1').delete())
+    await assertSucceeds(mhs1().doc('satker/s1/inventarisasi/v2').delete())
+    await assertSucceeds(dosen().collectionGroup('inventarisasi').where('payungId', '==', 'P1').get())
+    await assertFails(mhs1().collectionGroup('inventarisasi').where('payungId', '==', 'P1').get())
+  })
+
+  test('konsolidasi: Eselon I hanya satker binaan; jenjang Pengelola berurutan; tidak dapat diubah', async () => {
+    await assertSucceeds(es1().doc('satker/s1/laporanWasdal/pw1').get())
+    await assertFails(es1().doc('satker/s2/laporanWasdal/pw1').get())
+    await assertFails(es1().doc(`${K}/pw1-eselon1-es1`).set({ periodeId: 'pw1', tingkat: 'eselon1', uid: 'es1', satkerIds: ['s1', 's2'] }))
+    await assertFails(es1().doc(`${K}/pw1-pengguna_barang`).set({ periodeId: 'pw1', tingkat: 'pengguna_barang', uid: 'es1', satkerIds: ['s1'] }))
+    await assertSucceeds(es1().doc(`${K}/pw1-eselon1-es1`).set({ periodeId: 'pw1', tingkat: 'eselon1', uid: 'es1', satkerIds: ['s1'] }))
+    await assertFails(es1().doc(`${K}/pw1-eselon1-es1`).update({ catatan: 'ubah' }))
+    await assertFails(mhs1().doc(`${K}/pw1-eselon1-es1`).get())
+    await assertFails(dosen().doc(`${K}/pw1-kanwil`).set({ periodeId: 'pw1', tingkat: 'kanwil', uid: 'dosen' }))
+    await assertSucceeds(dosen().doc(`${K}/pw1-pengguna_barang`).set({ periodeId: 'pw1', tingkat: 'pengguna_barang', uid: 'dosen' }))
+    await assertFails(dosen().doc(`${K}/pw1-direktorat`).set({ periodeId: 'pw1', tingkat: 'direktorat', uid: 'dosen' }))
+    await assertSucceeds(dosen().doc(`${K}/pw1-kanwil`).set({ periodeId: 'pw1', tingkat: 'kanwil', uid: 'dosen' }))
+    await assertSucceeds(dosen().doc(`${K}/pw1-direktorat`).set({ periodeId: 'pw1', tingkat: 'direktorat', uid: 'dosen' }))
+    await assertFails(dosen().doc(`${K}/pw1-direktorat`).update({ catatan: 'x' }))
+  })
+})
