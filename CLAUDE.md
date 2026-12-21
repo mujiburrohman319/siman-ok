@@ -50,6 +50,10 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/cetakKIB.js` | Cetak KIB per aset (PDF + QR) dan label NUP ber-QR (3×8 per A4); `isiKartu()`/`isiQR()` murni. |
 | `src/lib/wasdalPeriodik.js` | Laporan wasdal periodik: waktu periode (WIB), baris otomatis/manual, rekap, syarat kirim, ketepatan, konsolidasi, penertiban. |
 | `src/lib/penilaianProses.js` | Ringkasan tiket dari log, skor proses satker (lama tiket, kelengkapan dokumen, pengembalian, ketepatan wasdal), skor analis, langkah skenario bertipe tiket. |
+| `src/lib/idle.js` | BMN idle: status & aksi (identifikasi → klarifikasi KPKNL → jawaban satker → penetapan/tidak idle → penyerahan), nomor `IDL-`, kandidat. `TRANSISI_IDLE()` di rules wajib sama (dijaga `tests/r5a.test.js`). |
+| `src/lib/evaluasi.js` | Evaluasi kinerja BMN: indikator teknis, utilisasi, finansial (komersial) / ekonomi (non komersial), scorecard berbobot, kategori + rekomendasi, syarat laporan & selesai. |
+| `src/lib/asuransi.js` | Asuransi BMN: objek (gedung/AAB), profil risiko, harga pertanggungan, premi latihan, sinkron RKBMN pemeliharaan. |
+| `src/pages/Optimalisasi.jsx` | Menu Idle, Evaluasi & Asuransi (tiga tab). |
 | `src/lib/tugas.js` | `useTugasSaya()`: tiket yang menunggu tindakan pengguna (satker sendiri, analis, koordinator). |
 | `src/lib/db.js` | Penulisan Firestore. `catatTransaksi()`/`catatMutasiPersediaan()` memakai `runTransaction` agar data induk dan bukunya selalu konsisten. |
 | `src/lib/akses.js` | Peran, daftar dosen awal (`DOSEN_AWAL`), sinkron profil setelah verifikasi email, aturan ubah peran. |
@@ -95,6 +99,11 @@ satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids
   penertiban/{id}      nomor PNT-, asetId, jenisTemuan[], sumber{tipe laporan|pemantauan,id}, status terbuka|proses|selesai (final),
                        bentuk, surat{nomor,tanggal}, catatan, riwayat[]
   pemantauan/{id}      nomor PMT-, judul, tanggal, tim[], temuan{asetId:{jenis,uraian}}, status berjalan|selesai, baNomor (dosen)
+  idle/{id}            nomor IDL-, asetId, status identifikasi→klarifikasi→dijawab→ditetapkan→diserahkan | tidak_idle, klarifikasi{},
+                       jawaban{}, penetapan{}, bast{}, trxId (penyerahan = transaksi penyerahan_ke_pengelola satu batch), riwayat[]
+  evaluasi/{id}        nomor EVK-, asetId, sifat komersial|nonkomersial, tim{nomorST,anggota[]}, teknis{}, utilisasi{}, finansial{},
+                       simpulan, skor, kategori, status draft→laporan→selesai (dosen/analis), monitoring[{triwulan,realisasi}] (satker)
+  asuransi/{tahun}     baris[{asetId,faktor{},taksiran}], status draft→diajukan→disetujui|dikembalikan, telaah (dosen)
   transaksi/{id}       jenis, tanggal, asetId, efek[{akun,nilai}], dokumen{jenis,nomor}, dibuatOleh
   rkbmn/{tahun-jenis}  status draft→reviu_apip→diajukan→disetujui|dikembalikan, baris[], reviuApip, telaah, tandaTangan[],
                        perubahan{status draft|diajukan|disetujui|ditolak, alasan, baris[], telaah}, revisi, riwayatRevisi[]
@@ -171,6 +180,10 @@ Selesai (R1 + sebagian R2):
   rekap gabungan), penertiban otomatis (selesai bila temuan sistem hilang), pemantauan insidentil + BA;
   Master Aset (tab detail, foto utama, cetak KIB + QR, label NUP, STNK); rubrik sumber "proses", skor analis,
   langkah skenario bertipe tiket.
+- R5a: BMN idle (identifikasi, surat klarifikasi, jawaban, penetapan, penyerahan ke Pengelola → pembukuan), evaluasi kinerja
+  (tim, kertas kerja, scorecard, laporan, monitoring triwulan), asuransi BMN (profil risiko, harga pertanggungan, premi, sinkron RKBMN).
+  Berikutnya: R5b perencanaan lanjutan (RKBMN berjenjang, SBSK eksisting, RP3BMN), R5c inventarisasi payung, dashboard per fungsi,
+  konsolidasi wasdal berjenjang.
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
@@ -194,3 +207,4 @@ Backlog (urutan disarankan):
 - Laporan wasdal: baris otomatis = temuan Pemantauan oleh Sistem tingkat aset saat generate (tidak ikut berubah sesudahnya);
   ketepatan dinilai terhadap batas kirim 23.59 WIB. Penertiban jenis manual selesai cukup dengan surat.
 - Angka SBSK dan kodefikasi adalah contoh; dosen menyesuaikan.
+- Tarif premi asuransi, bobot scorecard evaluasi (40/30/30) dan ambang kategori kinerja bersifat latihan (`asuransi.js`, `evaluasi.js`).

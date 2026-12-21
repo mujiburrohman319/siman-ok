@@ -25,6 +25,7 @@ const Persediaan = lazy(() => import('./pages/Persediaan.jsx'))
 const Rekonsiliasi = lazy(() => import('./pages/Rekonsiliasi.jsx'))
 const Pengguna = lazy(() => import('./pages/Pengguna.jsx'))
 const Tugas = lazy(() => import('./pages/Tugas.jsx'))
+const Optimalisasi = lazy(() => import('./pages/Optimalisasi.jsx'))
 
 function Gate() {
   const { user, profil, isStaff, loading } = useAuth()
@@ -46,6 +47,7 @@ function Gate() {
           <Route path="rekonsiliasi" element={<Rekonsiliasi />} />
           <Route path="rkbmn" element={<RKBMN />} />
           <Route path="usulan" element={<Usulan />} />
+          <Route path="optimalisasi" element={<Optimalisasi />} />
           {isStaff && <Route path="telaah" element={<Telaah />} />}
           {isStaff && <Route path="kelas" element={<Kelas />} />}
           {isStaff && <Route path="referensi" element={<Referensi />} />}

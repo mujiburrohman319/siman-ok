@@ -623,3 +623,43 @@ describe('foto utama aset (R4c)', () => {
     await assertFails(mhs2().doc('satker/s1/aset/a1').update({ foto: null }))
   })
 })
+
+describe('R5a: BMN idle, asuransi, evaluasi kinerja', () => {
+  test('BMN idle: transisi per pihak; penyerahan wajib berpasangan transaksi', async () => {
+    await assertFails(mhs1().doc('satker/s1/idle/i1').set({ asetId: 'a1', status: 'identifikasi' }))
+    await assertFails(dosen().doc('satker/s1/idle/i1').set({ asetId: 'a1', status: 'ditetapkan' }))
+    await assertSucceeds(dosen().doc('satker/s1/idle/i1').set({ asetId: 'a1', status: 'identifikasi' }))
+    await assertFails(mhs1().doc('satker/s1/idle/i1').update({ status: 'klarifikasi' }))
+    await assertSucceeds(dosen().doc('satker/s1/idle/i1').update({ status: 'klarifikasi', klarifikasi: { nomor: 'S-1' } }))
+    await assertFails(dosen().doc('satker/s1/idle/i1').update({ status: 'dijawab' }))
+    await assertFails(mhs1().doc('satker/s1/idle/i1').update({ status: 'dijawab', asetId: 'a9' }))
+    await assertSucceeds(mhs1().doc('satker/s1/idle/i1').update({ status: 'dijawab', jawaban: { pilihan: 'tidak_digunakan' } }))
+    await assertSucceeds(dosen().doc('satker/s1/idle/i1').update({ status: 'ditetapkan', penetapan: { nomor: 'K-1' } }))
+    await assertFails(mhs1().doc('satker/s1/idle/i1').update({ status: 'diserahkan', trxId: 't1' })) // t1 bukan penyerahan
+    await assertFails(mhs2().doc('satker/s1/idle/i1').get())
+    await assertFails(mhs1().doc('satker/s1/idle/i1').delete())
+  })
+
+  test('asuransi: satker menyusun & mengajukan; dosen memutus', async () => {
+    const r = mhs1().doc('satker/s1/asuransi/2027')
+    await assertFails(r.set({ status: 'diajukan', baris: [] }))
+    await assertSucceeds(r.set({ status: 'draft', baris: [] }))
+    await assertFails(r.update({ telaah: { catatan: 'ok' } }))
+    await assertSucceeds(r.update({ status: 'diajukan' }))
+    await assertFails(r.update({ baris: [{ asetId: 'a1' }] }))
+    await assertFails(dosen().doc('satker/s1/asuransi/2027').update({ status: 'disetujui', baris: [{ asetId: 'x' }] }))
+    await assertSucceeds(dosen().doc('satker/s1/asuransi/2027').update({ status: 'dikembalikan', telaah: { catatan: 'Lengkapi profil risiko' } }))
+    await assertSucceeds(r.update({ status: 'draft', baris: [{ asetId: 'a1' }] }))
+  })
+
+  test('evaluasi kinerja: tim menyusun; satker hanya tindak lanjut saat laporan', async () => {
+    await assertFails(mhs1().doc('satker/s1/evaluasi/e1').set({ status: 'draft' }))
+    await assertSucceeds(dosen().doc('satker/s1/evaluasi/e1').set({ status: 'draft', simpulan: '' }))
+    await assertFails(mhs1().doc('satker/s1/evaluasi/e1').update({ monitoring: [{ triwulan: 'I' }] }))
+    await assertSucceeds(dosen().doc('satker/s1/evaluasi/e1').update({ status: 'laporan', simpulan: 'Cukup optimal' }))
+    await assertFails(mhs1().doc('satker/s1/evaluasi/e1').update({ simpulan: 'Optimal' }))
+    await assertSucceeds(mhs1().doc('satker/s1/evaluasi/e1').update({ monitoring: [{ triwulan: 'I', realisasi: 'Dipakai 6 jam/hari' }] }))
+    await assertSucceeds(dosen().doc('satker/s1/evaluasi/e1').update({ status: 'selesai' }))
+    await assertFails(dosen().doc('satker/s1/evaluasi/e1').update({ simpulan: 'x' }))
+  })
+})

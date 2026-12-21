@@ -1,6 +1,7 @@
 import { Suspense, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
+  Gauge,
   LayoutDashboard, Boxes, ArrowLeftRight, FileBarChart, ClipboardList, Send, ScanSearch, Gavel, School, Settings2, LogOut, Menu, X,
   FlaskConical, Building2, ChevronsUpDown, ShieldCheck, BookOpenCheck, Package, GitCompareArrows, Users, Inbox,
 } from 'lucide-react'
@@ -26,6 +27,7 @@ const MENU = [
   { grup: 'Perencanaan & Pengelolaan' },
   { to: '/rkbmn', label: 'RKBMN', icon: ClipboardList },
   { to: '/usulan', label: 'Usulan Pengelolaan', icon: Send },
+  { to: '/optimalisasi', label: 'Idle, Evaluasi & Asuransi', icon: Gauge },
 ]
 const MENU_DOSEN = [
   { grup: 'Pengelola Barang (Dosen)' },
