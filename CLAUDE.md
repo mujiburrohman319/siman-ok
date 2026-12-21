@@ -210,8 +210,8 @@ Selesai (R1 + sebagian R2):
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
-1. Uji coba proyek sungguhan: alur 2–16 dan rules lulus (hasil di `docs/UJI-COBA.md` bagian E); tinggal membuat 6 indeks
-   collection group, lalu uji kelas kecil dengan mahasiswa sungguhan. Di `npm run dev`, listener yang gagal (indeks belum ada)
+1. Uji coba proyek sungguhan: alur 2–16, rules, dan 6 indeks collection group siap (Cek kesiapan 17/17; hasil di
+   `docs/UJI-COBA.md` bagian E). Berikutnya uji kelas kecil dengan mahasiswa sungguhan. Di `npm run dev`, listener yang gagal (indeks belum ada)
    dapat membuat Firestore SDK 11 macet (StrictMode) — produksi tidak terdampak; pertimbangkan upgrade SDK.
 2. Upgrade `react-router-dom` (peringatan `npm audit`) dan bendera masa depan v7.
 3. Wasdal tambahan: opname persediaan semesteran, persediaan usang; temuan dari hasil rekonsiliasi.

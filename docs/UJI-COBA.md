@@ -71,10 +71,10 @@ dan antarmuka dari build produksi.
 | Keamanan sisi mahasiswa (11 uji: profil dosen, naik peran, `satkerId`, kelas, referensi, daftar users, tiket analis orang lain) | Lulus — semua ditolak/diizinkan sesuai rules |
 | Rules terbaru (termasuk R5c) terpasang | Lulus (6/6 cek rules) |
 | Langkah 2–16 (kelas & satker, data contoh + LBKP, pembelian + lampiran, isolasi satker, tiket pemusnahan sampai 9.1, RKBMN berjenjang, wasdal periodik, inventarisasi payung, konsolidasi berjenjang, skenario) | Lulus (11/11) |
-| Indeks collection group | **Belum dibuat** (6 indeks) — antrean Telaah, Tugas Saya dosen/analis, dan rekap payung tampil kosong sampai indeks dibuat |
+| Indeks collection group | 6 indeks dibuat lewat Firestore Admin API (21 Des 2026) → **READY**; Cek kesiapan 17/17 "Siap dipakai" |
 
 Catatan:
 - Pada `npm run dev`, Firestore SDK 11 dapat macet (`INTERNAL ASSERTION FAILED … ca9`) bila ada listener yang gagal
   karena indeks belum ada; pemicunya StrictMode yang memasang listener dua kali. Build produksi tidak terdampak.
-- Alur yang membaca antrean lintas satker tetap berjalan (pengguna dapat membuka tiket/dokumen langsung), tetapi
-  antreannya tidak tampil sebelum indeks dibuat. Jalankan menu **Cek kesiapan** sampai "Siap dipakai".
+- Setelah indeks dibuat, Dashboard/Telaah dosen di mode dev juga stabil (tidak ada lagi assertion SDK).
+- Berikutnya: uji kelas kecil dengan mahasiswa sungguhan (bagian C).
