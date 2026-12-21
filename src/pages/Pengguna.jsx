@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
-import { ArrowRightLeft, BadgeCheck, GraduationCap, Search, ShieldCheck, UserMinus, Users } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { collectionGroup, onSnapshot } from 'firebase/firestore'
+import { db } from '../lib/firebase.js'
+import { ArrowRightLeft, BadgeCheck, Briefcase, GraduationCap, Search, ShieldCheck, UserMinus, Users } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useCollection } from '../lib/hooks.js'
-import { pindahkanAnggota, ubahPeran } from '../lib/db.js'
+import { pindahkanAnggota, simpanPenugasan, ubahPeran } from '../lib/db.js'
 import { PERAN, PERAN_STAF, cekUbahPeran, isDosenAwal } from '../lib/akses.js'
 import { Badge, Button, Card, Field, Modal, PageHeader, Paging, Select, Stat, Table, Td, TombolEkspor, inputCls, usePaging } from '../components/ui.jsx'
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
@@ -16,6 +18,9 @@ export default function Pengguna() {
   const users = useCollection(['users']).data
   const kelas = useCollection(['kelas']).data
   const satker = useCollection(['satker']).data
+  const [penugasan, setPenugasan] = useState({})
+  useEffect(() => onSnapshot(collectionGroup(db, 'penugasan'), (s) => setPenugasan(Object.fromEntries(s.docs.map((d) => [d.id, { kelasId: d.ref.parent.parent.id, ...d.data() }]))), () => {}), [])
+  const [analis, setAnalis] = useState(null)
   const [cari, setCari] = useState('')
   const [peran, setPeran] = useState('')
   const [kelasId, setKelasId] = useState('')
@@ -93,6 +98,8 @@ export default function Pengguna() {
                     {staf(u) ? <Badge tone="teal">Dosen</Badge> : <Badge>Mahasiswa</Badge>}
                     {awal && <Badge tone="violet">Dosen awal</Badge>}
                     {s?.apipUids?.includes(u.id) && <Badge tone="amber">APIP</Badge>}
+                    {s?.kpbUids?.includes(u.id) && <Badge tone="teal">KPB</Badge>}
+                    {penugasan[u.id]?.satkerTugas?.length > 0 && <Badge tone="blue">Analis KPKNL: {penugasan[u.id].satkerTugas.map((x) => st(x)?.kode || '?').join(', ')}</Badge>}
                   </div>
                 </Td>
                 <Td>{s ? <>{namaKelas(u.kelasId) || '—'}<span className="block text-xs text-slate-500">{s.kode} · {s.nama}</span></> : <span className="text-xs text-slate-400">{staf(u) ? '—' : 'Belum ditempatkan'}</span>}</Td>
@@ -100,6 +107,7 @@ export default function Pengguna() {
                 <Td>
                   <div className="flex flex-wrap justify-end gap-1">
                     {!staf(u) && <Button size="sm" variant="ghost" onClick={() => setPindah(u)}><ArrowRightLeft size={14} /> Satker</Button>}
+                    {!staf(u) && <Button size="sm" variant="ghost" disabled={!u.kelasId} title={u.kelasId ? '' : 'Tempatkan di satker terlebih dahulu'} onClick={() => setAnalis(u)}><Briefcase size={14} /> Analis</Button>}
                     {staf(u)
                       ? !awal && !saya && <Button size="sm" variant="ghost" onClick={() => gantiPeran(u, 'kpb')}>Jadikan mahasiswa</Button>
                       : <Button size="sm" variant="secondary" onClick={() => gantiPeran(u, 'pengelola')}>Jadikan dosen</Button>}
@@ -112,6 +120,9 @@ export default function Pengguna() {
         <Paging {...paging} />
         <p className="mt-3 text-xs text-slate-400">Dosen awal ditetapkan di <code>src/lib/akses.js</code> dan <code>firestore.rules</code>, aktif setelah emailnya terverifikasi, dan tidak dapat diturunkan dari panel ini. Menghapus akun Authentication memerlukan Firebase Console.</p>
       </Card>
+      <Modal open={!!analis} onClose={() => setAnalis(null)} title={analis ? `Analis KPKNL — ${analis.nama}` : ''}>
+        {analis && <FormAnalis u={analis} satker={satker} awal={penugasan[analis.id]?.satkerTugas || []} selesai={() => setAnalis(null)} />}
+      </Modal>
       <Modal open={!!pindah} onClose={() => setPindah(null)} title={pindah ? `Penempatan satker — ${pindah.nama}` : ''}>
         {pindah && <FormPindah u={pindah} satker={satker} kelas={kelas} selesai={() => setPindah(null)} />}
       </Modal>
@@ -144,6 +155,37 @@ function FormPindah({ u, satker, kelas, selesai }) {
       {tujuan && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={apip} onChange={(e) => setApip(e.target.checked)} /> Berperan sebagai APIP satker (mereviu RKBMN)</label>}
       <div className="flex gap-2">
         <Button onClick={simpan}>{tujuan ? 'Simpan penempatan' : 'Keluarkan dari satker'}</Button>
+        <Button variant="ghost" onClick={selesai}>Batal</Button>
+      </div>
+    </div>
+  )
+}
+
+/** Tugaskan mahasiswa sebagai Analis KPKNL untuk satker lain di kelasnya (tidak untuk satkernya sendiri). */
+function FormAnalis({ u, satker, awal, selesai }) {
+  const toast = useToast()
+  const [pilih, setPilih] = useState(awal)
+  const opsi = satker.filter((s) => s.kelasId === u.kelasId && s.id !== u.satkerId).sort((a, b) => a.kode.localeCompare(b.kode))
+  const toggle = (id) => setPilih(pilih.includes(id) ? pilih.filter((x) => x !== id) : [...pilih, id])
+  async function simpan() {
+    try {
+      await simpanPenugasan(u.kelasId, u.id, { nama: u.nama, satkerTugas: pilih })
+      toast.sukses(pilih.length ? `${u.nama} menjadi analis KPKNL untuk ${pilih.length} satker.` : `Penugasan analis ${u.nama} dicabut.`)
+      selesai()
+    } catch (e) {
+      toast.galat(e)
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-slate-600">Analis meneliti tiket usulan dari satker yang dipilih setelah didisposisikan Koordinator. Satker milik mahasiswa sendiri tidak dapat dipilih.</p>
+      <div className="space-y-1.5">
+        {opsi.length ? opsi.map((s) => (
+          <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pilih.includes(s.id)} onChange={() => toggle(s.id)} /> {s.kode} · {s.nama}</label>
+        )) : <p className="text-sm text-slate-500">Tidak ada satker lain di kelas ini.</p>}
+      </div>
+      <div className="flex gap-2">
+        <Button onClick={simpan}>Simpan penugasan</Button>
         <Button variant="ghost" onClick={selesai}>Batal</Button>
       </div>
     </div>

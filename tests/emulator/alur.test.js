@@ -417,3 +417,48 @@ describe('masuk dengan Google (Auth Emulator)', () => {
     await ditolak(lib.buatProfil(u.uid, { nama: 'x', email: u.email, role: 'pengelola' }))
   })
 })
+
+describe('tiket usulan pengelolaan (R4a): satker → KPB → koordinator → analis kelompok lain → keputusan', () => {
+  test('alur lengkap dengan nomor, kunci aset, log, dan pembukuan saat disetujui', async () => {
+    const { STATUS_TIKET } = await import('../../src/lib/tiket.js')
+    const satDoc = { id: s1.id, ...(await (async () => { await masuk('dosen'); return (await getDoc(doc(db, 'satker', s1.id))).data() })()) }
+    await lib.simpanPenugasan(s1.kelasId, uid.mhs2, { nama: 'Mahasiswa Dua', satkerTugas: [s1.id] })
+
+    await masuk('mhs1')
+    const meja = (await ambil('satker', s1.id, 'aset')).find((a) => a.kodeBarang === '3.05.01.05.010' && a.status === 'aktif')
+    const op = { uid: uid.mhs1, nama: 'Mahasiswa Satu' }
+    const { id, nomor } = await lib.buatTiket({ satker: satDoc, modul: 'pengelolaan', jenis: 'pemusnahan', judul: 'Pemusnahan meja rusak', asetIds: [meja.id], data: { alasan: 'Lapuk' }, aktor: op, tahun: 2027 })
+    assert.equal(nomor, `PGL-${satDoc.kode}-2027-0001`)
+    await assert.rejects(lib.buatTiket({ satker: satDoc, modul: 'pengelolaan', jenis: 'hibah', judul: 'x', asetIds: [meja.id], aktor: op, tahun: 2027 }), /sedang dipakai tiket lain/)
+    const baca = async () => ({ id, ...(await getDoc(doc(db, 'satker', s1.id, 'tiket', id))).data() })
+
+    const aktorMhs = { ...op, peran: ['operator', 'kpb'] } // kpbUids kosong → semua anggota boleh bertindak sebagai KPB
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(), kodeAksi: 'kirim', aktor: aktorMhs, opsi: { catatan: 'Mohon diperiksa' } })
+    await assert.rejects(lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(), kodeAksi: 'ajukan', aktor: aktorMhs, opsi: { catatan: '' } }), /Catatan wajib/)
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(), kodeAksi: 'ajukan', aktor: aktorMhs, opsi: { catatan: 'Lengkap, ajukan' } })
+
+    await masuk('dosen')
+    const koor = { uid: uid.dosen, nama: 'Dr. Dosen', peran: ['koordinator'] }
+    const antre = await getDocs(query(collectionGroup(db, 'tiket'), where('posisi', '==', 'koordinator')))
+    assert.ok(antre.docs.some((d) => d.id === id))
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(), kodeAksi: 'disposisi', aktor: koor, opsi: { catatan: 'Tolong teliti', analisUid: uid.mhs2, analisNama: 'Mahasiswa Dua' } })
+
+    await masuk('mhs2') // anggota satker 2, analis untuk satker 1
+    const tugas = await getDocs(query(collectionGroup(db, 'tiket'), where('analisUid', '==', uid.mhs2)))
+    assert.deepEqual(tugas.docs.map((d) => d.id), [id])
+    assert.equal((await getDoc(doc(db, 'satker', s1.id, 'aset', meja.id))).data().kodeBarang, '3.05.01.05.010')
+    await lib.jalankanAksiTiket({ satkerId: s1.id, tiket: await baca(), kodeAksi: 'selesai_analisis', aktor: { uid: uid.mhs2, nama: 'Mahasiswa Dua', peran: ['analis'] }, opsi: { catatan: 'Kondisi sesuai BA, layak dimusnahkan' } })
+
+    await masuk('dosen')
+    await lib.setujuiTiketPengelolaan({ satkerId: s1.id, tiket: await baca(), aktor: koor, nomorSK: 'S-77/KPKNL/2027', catatan: 'Disetujui', ref: REFERENSI_DEFAULT })
+    const akhir = await baca()
+    assert.equal(akhir.status, '9.1')
+    assert.equal(STATUS_TIKET[akhir.status].akhir, true)
+    assert.equal(akhir.keputusan.nomorSK, 'S-77/KPKNL/2027')
+    assert.equal((await getDoc(doc(db, 'satker', s1.id, 'aset', meja.id))).data().status, 'dihapus')
+    assert.equal((await getDoc(doc(db, 'satker', s1.id, 'asetKunci', meja.id))).exists(), false)
+    const log = (await getDocs(collection(db, 'satker', s1.id, 'tiket', id, 'log'))).docs.map((d) => d.data()).sort((a, b) => a.waktu.toMillis() - b.waktu.toMillis())
+    assert.deepEqual(log.map((l) => `${l.dari}>${l.ke}`), ['null>1.1', '1.1>1.2', '1.2>2.1', '2.1>2.2', '2.2>2.3', '2.3>9.1'])
+    assert.ok(log.slice(1).every((l) => l.catatan))
+  })
+})

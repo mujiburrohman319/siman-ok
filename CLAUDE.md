@@ -44,14 +44,17 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/kodefikasi.js` | Parser CSV kodefikasi (impor dosen). Daftar aktif dipasang di `src/data/kodeBarang.js` (`setKodefikasi`). |
 | `src/lib/lampiran.js` | Validasi & pemotongan berkas lampiran (base64 di Firestore). |
 | `src/lib/ekspor.js` | Penulis .xlsx (fflate) dan PDF (jsPDF, dimuat saat dibutuhkan). Dipakai lewat `<TombolEkspor>`. |
+| `src/lib/tiket.js` | Mesin tiket ala SIMAN: status bernomor (1.1 Draf Satker … 9.x akhir), peran (operator, KPB, koordinator, analis), aksi + transisi, nomor tiket `PGL-{kodeSatker}-{tahun}-{urut}`. Daftar transisi wajib sama dengan `TRANSISI_TIKET()` di rules (dijaga `tests/tiket.test.js`). |
+| `src/lib/tugas.js` | `useTugasSaya()`: tiket yang menunggu tindakan pengguna (satker sendiri, analis, koordinator). |
 | `src/lib/db.js` | Penulisan Firestore. `catatTransaksi()`/`catatMutasiPersediaan()` memakai `runTransaction` agar data induk dan bukunya selalu konsisten. |
 | `src/lib/akses.js` | Peran, daftar dosen awal (`DOSEN_AWAL`), sinkron profil setelah verifikasi email, aturan ubah peran. |
 | `src/lib/auth.jsx` | Login, verifikasi email, profil `users/{uid}`, peran, referensi aktif (`referensi/config` digabung dengan `REFERENSI_DEFAULT`). |
 | `src/lib/satker.jsx` | Satker aktif (mahasiswa: miliknya; dosen: dipilih di header) + langganan realtime aset & transaksi. |
 | `src/data/kodeBarang.js` | Kodefikasi barang **contoh** + registri kodefikasi aktif (hasil impor CSV). Pakai `cariKode()`/`daftarKode()`, jangan `KODE_BARANG` langsung. |
+| `src/components/TiketDetail.jsx` | Detail tiket: info, aset, dokumen, tombol aksi sesuai peran, form catatan wajib, log status. |
 | `src/components/ui.jsx`, `umpan.jsx` | Komponen dasar (Card, Table, Tabs, Paging, TombolEkspor…), toast `useToast()`, dialog `useKonfirmasi()`. Aksi yang tidak dapat dibatalkan wajib dikonfirmasi. |
 | `src/data/kib.js` | Field KIB per jenis. |
-| `src/pages/*` | Dashboard, Skenario (soal/penilaian), Aset/KIB, Transaksi (Buku Barang), Persediaan, Inventarisasi, Laporan (LBKP, Neraca BMN, DBKP, Intra/Ekstra, DBR, RB/Hilang, PNBP), Rekonsiliasi, Wasdal, RKBMN, Usulan, Telaah (dosen), Kelas, Pengguna (dosen), Referensi. Halaman dimuat per bagian (`React.lazy` di `App.jsx`). |
+| `src/pages/*` | Dashboard, Skenario (soal/penilaian), Aset/KIB, Transaksi (Buku Barang), Persediaan, Inventarisasi, Laporan (LBKP, Neraca BMN, DBKP, Intra/Ekstra, DBR, RB/Hilang, PNBP), Rekonsiliasi, Wasdal, RKBMN, Usulan, Telaah (dosen), Tugas Saya, Kelas, Pengguna (dosen), Referensi. Halaman dimuat per bagian (`React.lazy` di `App.jsx`). |
 | `firestore.rules` | Keamanan per peran. Transaksi tidak bisa diubah/dihapus (jejak audit). |
 
 ## Model data Firestore
@@ -59,12 +62,18 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 ```
 users/{uid}            nama, nim, email, role: kpb|pengelola|admin, kelasId, satkerId, emailTerverifikasi
 kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
+  penugasan/{uid}      peran ['analis_kpknl'], satkerTugas[satkerId], nama   (diatur dosen di menu Pengguna)
 referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[], tahunAnggaran
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
 skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
   kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}}  (dosen saja)
   nilai/{satkerId}     total, huruf, rubrik[], langkah[], manual{}, catatan, terbit
-satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid]
+satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids[uid] (kosong = semua anggota KPB)
+  tiket/{id}           nomor, modul pengelolaan, jenis, judul, asetIds[], data{}, status, posisi, statusSejak,
+                       logTerakhir, analisUid, analisNama, keputusan{nomorSK,tanggal}, dibuatOleh
+    log/{id}           aksi, dari, ke, uid, nama, peran, catatan (wajib kecuali 'buat'), waktu   (tidak dapat diubah)
+  penomoran/{modul-tahun} n (hanya naik 1)
+  asetKunci/{asetId}   tiketId, nomor  (aset dikunci selama tiket belum final)
   aset/{id}            kodeBarang, nup, namaBarang, merk, nilai, tglPerolehan, kondisi B|RR|RB,
                        status aktif|rusak_berat|hilang|dihentikan|dihapus, statusPenggunaan, trxTerakhir,
                        pemanfaatan{}, intrakomptabel, bersejarah, lokasiRuang, kib{}
@@ -101,7 +110,10 @@ dengan field `kelasId` agar aturan keamanan dan query lebih sederhana.
 6. Kunci jawaban skenario hanya di `skenario/{id}/kunci/*`; jangan pernah menaruh kunci di dokumen skenario.
 7. Lampiran disimpan di Firestore (bukan Cloud Storage: Storage proyek baru butuh paket Blaze dan rules-nya tidak dapat
    membaca keanggotaan satker di named database). Lampiran transaksi tidak dapat dihapus.
-8. Aturan bisnis baru → fungsi murni di `src/lib/*.js` + uji di `tests/`; perubahan rules/db → uji di `tests/emulator/`.
+8. Status tiket hanya berubah lewat `jalankanAksiTiket()`/`setujuiTiketPengelolaan()`: satu batch tiket + log baru
+   (`logTerakhir`). Transisi baru → ubah `AKSI_TIKET` di `tiket.js` **dan** `TRANSISI_TIKET()` di rules.
+   Usulan pengelolaan baru selalu berupa tiket; koleksi `usulan` lama hanya dibaca.
+9. Aturan bisnis baru → fungsi murni di `src/lib/*.js` + uji di `tests/`; perubahan rules/db → uji di `tests/emulator/`.
 
 ## Bootstrap dosen pertama (tanpa Firebase Console)
 
@@ -128,6 +140,10 @@ Selesai (R1 + sebagian R2):
   persediaan (FIFO, opname, LBKP persediaan); usulan perubahan hasil penelaahan RKBMN; rekonsiliasi SIMAK–SAKTI;
   lampiran dokumen sumber & foto (≤2 MB); impor kodefikasi CSV.
 - Uji: `npm test` (domain) + `npm run test:emulator` (aturan keamanan + alur end-to-end dosen/KPB/APIP).
+
+- R4a: mesin tiket bernomor + log status, peran berjenjang (operator → KPB → koordinator/dosen → analis KPKNL/mahasiswa
+  yang ditugaskan), menu Tugas Saya, disposisi; Usulan Pengelolaan memakai tiket, aset terkunci selama tiket berjalan.
+  Peta jalan R4b dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
 1. Uji coba di proyek Firebase sungguhan (deploy rules + indeks), lalu uji kelas kecil.

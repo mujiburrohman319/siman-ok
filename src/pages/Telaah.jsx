@@ -8,6 +8,9 @@ import { putusPerubahanRKBMN, setujuiUsulan, simpanRKBMN, tolakUsulan } from '..
 import { bandingkanBarisRKBMN, rupiah, tanggalID, validasiBarisPengadaan } from '../lib/bmn.js'
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Table, Td, Textarea } from '../components/ui.jsx'
 import { useKonfirmasi, useToast } from '../components/umpan.jsx'
+import { useTugasSaya } from '../lib/tugas.js'
+import { STATUS_TIKET, lamaTiket } from '../lib/tiket.js'
+import TiketDetail, { BadgeStatusTiket } from '../components/TiketDetail.jsx'
 
 /** Antrean lintas satker: dokumen berstatus tertentu di sub-koleksi semua satker. */
 function useAntrean(koleksi, status, field = 'status') {
@@ -29,6 +32,8 @@ export default function Telaah() {
   const rkbmn = useAntrean('rkbmn', 'diajukan')
   const usulan = useAntrean('usulan', 'diajukan')
   const perubahan = useAntrean('rkbmn', 'diajukan', 'perubahan.status')
+  const tiket = useTugasSaya()
+  const [bukaTiket, setBukaTiket] = useState(null)
   const [buka, setBuka] = useState(null) // {tipe, item}
   const nama = (id) => satkerList.find((s) => s.id === id)
   const label = (id) => { const s = nama(id); return s ? `${s.kode} · ${s.nama}` : id }
@@ -60,7 +65,20 @@ export default function Telaah() {
             ))}
           </Table>
         </Card>
-        <Card title={`Usulan menunggu keputusan (${usulan.length})`}>
+        <Card title={`Tiket usulan pengelolaan menunggu Koordinator (${tiket.length})`} desc="Disposisi ke analis, lalu putuskan setelah analisis selesai" className="xl:col-span-2">
+          <Table head={['Nomor', 'Usulan', 'Status', 'Menunggu', '']} empty={tiket.length ? null : 'Tidak ada antrean.'}>
+            {tiket.map((t) => (
+              <tr key={`${t.satkerId}-${t.id}`}>
+                <Td className="whitespace-nowrap font-mono text-xs">{t.nomor}</Td>
+                <Td>{t.judul}</Td>
+                <Td><BadgeStatusTiket s={t.status} /></Td>
+                <Td className="whitespace-nowrap text-xs">{t.statusSejak ? lamaTiket(t.statusSejak.toMillis()) : '…'}</Td>
+                <Td><Button variant="secondary" onClick={() => setBukaTiket(t)}>{t.status === '2.1' ? 'Disposisi' : 'Putuskan'}</Button></Td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+        <Card title={`Usulan lama menunggu keputusan (${usulan.length})`} desc="Diajukan sebelum sistem tiket">
           <Table head={['Satker', 'Usulan', '']} empty={usulan.length ? null : 'Tidak ada antrean.'}>
             {usulan.map((u) => (
               <tr key={`${u.satkerId}-${u.id}`}>
@@ -72,6 +90,9 @@ export default function Telaah() {
           </Table>
         </Card>
       </div>
+      <Modal open={!!bukaTiket} onClose={() => setBukaTiket(null)} wide title={bukaTiket ? `${bukaTiket.nomor} · ${STATUS_TIKET[bukaTiket.status]?.label}` : ''}>
+        {bukaTiket && <TiketDetail satkerId={bukaTiket.satkerId} tiketId={bukaTiket.id} />}
+      </Modal>
       <Modal open={!!buka} onClose={() => setBuka(null)} wide title={buka ? `${{ rkbmn: 'Penelaahan RKBMN', perubahan: 'Usulan Perubahan Hasil Penelaahan RKBMN', usulan: 'Keputusan usulan' }[buka.tipe]} — ${label(buka.item.satkerId)}` : ''}>
         {buka?.tipe === 'rkbmn' && <PanelRKBMN r={buka.item} satker={nama(buka.item.satkerId)} selesai={() => setBuka(null)} />}
         {buka?.tipe === 'perubahan' && <PanelPerubahan r={buka.item} selesai={() => setBuka(null)} />}

@@ -3,6 +3,9 @@
 import { readFileSync } from 'node:fs'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { setLogLevel } from 'firebase/firestore'
+import firebase from 'firebase/compat/app'
+import 'firebase/compat/firestore'
+const FieldValue = firebase.firestore.FieldValue
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
 
 setLogLevel('silent') // penolakan yang diharapkan tidak perlu dicetak
@@ -416,4 +419,88 @@ describe('masuk dengan Google', () => {
     assertFails(g('g3', 'x@contoh.id', false).doc('users/g3').set({ nama: 'X', email: 'x@contoh.id', role: 'kpb', emailTerverifikasi: true })))
   test('dosen awal lewat Google langsung pengelola', () =>
     assertSucceeds(g('g4', 'mujiburrohman319@gmail.com').doc('users/g4').set({ nama: 'Dosen', email: 'mujiburrohman319@gmail.com', role: 'pengelola', emailTerverifikasi: true })))
+})
+
+describe('tiket ala SIMAN (R4a)', () => {
+  const T = 'satker/s1/tiket/t1'
+  beforeEach(() => env.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore()
+    await db.doc('satker/s1').update({ kpbUids: ['mhs1'] })
+    await db.doc('kelas/k1/penugasan/mhs2').set({ peran: ['analis_kpknl'], satkerTugas: ['s1'] })
+    await db.doc(T).set({ modul: 'pengelolaan', nomor: 'PGL-01-2027-0001', status: '1.1', posisi: 'operator', asetIds: ['a1'], dibuatOleh: 'apip1', logTerakhir: 'l0', data: {} })
+  }))
+  // Satu perpindahan status = update tiket + log baru dalam satu batch
+  function pindah(db, uid, dari, ke, { catatan = 'catatan', extra = {}, logExtra = {} } = {}) {
+    const l = db.collection(`${T}/log`).doc()
+    const b = db.batch()
+    b.update(db.doc(T), { status: ke, posisi: 'x', logTerakhir: l.id, statusSejak: FieldValue.serverTimestamp(), ...extra })
+    b.set(l, { aksi: 'a', dari, ke, peran: 'p', uid, nama: uid, catatan, waktu: FieldValue.serverTimestamp(), ...logExtra })
+    return b.commit()
+  }
+  const ke = async (status, extra = {}) => env.withSecurityRulesDisabled((c) => c.firestore().doc(T).update({ status, ...extra }))
+
+  test('anggota membuat tiket draf beserta log; tanpa log, status lain, atau bukan anggota ditolak', async () => {
+    const buat = (db, uid, { status = '1.1', log = true } = {}) => {
+      const t = db.collection('satker/s1/tiket').doc()
+      const l = t.collection('log').doc()
+      const b = db.batch()
+      b.set(t, { modul: 'pengelolaan', status, posisi: 'operator', asetIds: [], dibuatOleh: uid, logTerakhir: l.id, data: {} })
+      if (log) b.set(l, { aksi: 'buat', dari: null, ke: status, peran: 'operator', uid, nama: uid, catatan: '', waktu: FieldValue.serverTimestamp() })
+      return b.commit()
+    }
+    await assertSucceeds(buat(mhs1(), 'mhs1'))
+    await assertFails(buat(mhs1(), 'mhs1', { log: false }))
+    await assertFails(buat(mhs1(), 'mhs1', { status: '2.1' }))
+    await assertFails(buat(mhs2(), 'mhs2'))
+  })
+  test('operator mengirim ke KPB dengan catatan; tanpa catatan atau melompat status ditolak', async () => {
+    await assertFails(pindah(apip1(), 'apip1', '1.1', '1.2', { catatan: '' }))
+    await assertFails(pindah(apip1(), 'apip1', '1.1', '2.1'))
+    await assertFails(pindah(apip1(), 'apip1', '1.1', '1.2', { logExtra: { dari: '2.2' } }))
+    await assertSucceeds(pindah(apip1(), 'apip1', '1.1', '1.2'))
+  })
+  test('hanya KPB yang ditunjuk dapat mengajukan ke KPKNL', async () => {
+    await ke('1.2')
+    await assertFails(pindah(apip1(), 'apip1', '1.2', '2.1'))
+    await assertSucceeds(pindah(mhs1(), 'mhs1', '1.2', '2.1'))
+  })
+  test('disposisi oleh koordinator; mahasiswa tidak dapat menetapkan analis', async () => {
+    await ke('2.1')
+    await assertFails(pindah(mhs1(), 'mhs1', '2.1', '2.2', { extra: { analisUid: 'mhs2' } }))
+    await assertSucceeds(pindah(dosen(), 'dosen', '2.1', '2.2', { extra: { analisUid: 'mhs2', analisNama: 'Mhs 2' } }))
+  })
+  test('analis membaca tiket & aset satker yang ditugaskan, menyelesaikan analisis, tetapi tidak dapat memutus', async () => {
+    await ke('2.2', { analisUid: 'mhs2' })
+    await assertSucceeds(mhs2().doc(T).get())
+    await assertSucceeds(mhs2().doc('satker/s1/aset/a1').get())
+    await assertFails(pindah(apip1(), 'apip1', '2.2', '2.3')) // bukan analis yang ditugaskan
+    await assertFails(pindah(mhs2(), 'mhs2', '2.2', '9.1'))
+    await assertSucceeds(pindah(mhs2(), 'mhs2', '2.2', '2.3'))
+    await assertFails(pindah(mhs2(), 'mhs2', '2.3', '9.1'))
+  })
+  test('koordinator memutus; tiket selesai tidak dapat berpindah lagi; log tidak dapat diubah', async () => {
+    await ke('2.3', { analisUid: 'mhs2' })
+    await assertSucceeds(pindah(dosen(), 'dosen', '2.3', '9.1', { extra: { keputusan: { nomorSK: 'S-1' } } }))
+    await assertFails(pindah(dosen(), 'dosen', '9.1', '2.3'))
+    const log = (await env.withSecurityRulesDisabled(async (c) => (await c.firestore().collection(`${T}/log`).get()).docs[0].id))
+    await assertFails(dosen().doc(`${T}/log/${log}`).update({ catatan: 'ubah' }))
+    await assertFails(dosen().doc(`${T}/log/${log}`).delete())
+    await assertFails(dosen().doc(T).delete())
+  })
+  test('antrean: analis hanya tiket yang didisposisikan kepadanya; mahasiswa tanpa filter ditolak', async () => {
+    await ke('2.2', { analisUid: 'mhs2' })
+    await assertSucceeds(mhs2().collectionGroup('tiket').where('analisUid', '==', 'mhs2').get())
+    await assertFails(mhs1().collectionGroup('tiket').get())
+    await assertSucceeds(dosen().collectionGroup('tiket').where('posisi', '==', 'koordinator').get())
+  })
+  test('kunci aset dan penomoran', async () => {
+    const kunci = (db) => { const b = db.batch(); b.set(db.doc('satker/s1/asetKunci/a1'), { tiketId: 't1', nomor: 'x' }); return b.commit() }
+    await assertSucceeds(kunci(mhs1()))
+    await assertFails(kunci(mhs1())) // sudah terkunci
+    await assertFails(mhs1().doc('satker/s1/asetKunci/a1').delete()) // tiket belum berakhir
+    await assertSucceeds(mhs1().doc('satker/s1/penomoran/pengelolaan-2027').set({ n: 1 }))
+    await assertFails(mhs1().doc('satker/s1/penomoran/pengelolaan-2027').update({ n: 3 }))
+    await assertSucceeds(mhs1().doc('satker/s1/penomoran/pengelolaan-2027').update({ n: 2 }))
+    await assertFails(mhs1().doc('kelas/k1/penugasan/mhs1').set({ peran: ['analis_kpknl'], satkerTugas: ['s2'] }))
+  })
 })
