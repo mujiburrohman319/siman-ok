@@ -18,6 +18,7 @@ import {
   tahapPeriode, tepatWaktu, waktuPeriode,
 } from './wasdalPeriodik.js'
 import { ringkasTiket, skorProses } from './penilaianProses.js'
+import { IdleError, nomorIdle, terapkanAksiIdle } from './idle.js'
 
 const col = (...p) => collection(db, ...p)
 
@@ -25,7 +26,7 @@ const col = (...p) => collection(db, ...p)
  * Mencatat transaksi BMN. asetId = null untuk perolehan (aset baru dibuat).
  * @returns {Promise<string>} id aset
  */
-export async function catatTransaksi({ satkerId, asetId, input, uid, ref = REFERENSI_DEFAULT, sumber = null }) {
+export async function catatTransaksi({ satkerId, asetId, input, uid, ref = REFERENSI_DEFAULT, sumber = null, tambahan = null }) {
   return runTransaction(db, async (tx) => {
     let aset = null
     let asetRef
@@ -44,6 +45,7 @@ export async function catatTransaksi({ satkerId, asetId, input, uid, ref = REFER
     if (asetId) tx.update(asetRef, { ...hasil.aset, trxTerakhir: trxRef.id, updatedAt: now })
     else tx.set(asetRef, { ...hasil.aset, trxTerakhir: trxRef.id, createdAt: now, updatedAt: now })
     tx.set(trxRef, { ...hasil.transaksi, asetId: asetRef.id, dibuatOleh: uid, sumber, createdAt: now })
+    if (tambahan) tambahan(tx, { asetId: asetRef.id, trxId: trxRef.id }) // dokumen lain yang harus satu transaksi (mis. BMN idle)
     return asetRef.id
   })
 }
@@ -715,4 +717,58 @@ export async function muatDataProses(satkerId, periode) {
     .filter((p) => lap[p.id]?.dikirimPada || tahapPeriode(p) === 'lewat_batas')
     .map((p) => ({ dikirimPada: lap[p.id]?.dikirimPada || null, tepatWaktu: !!lap[p.id]?.tepatWaktu }))
   return { tiket: ringkas, laporanWasdal, proses: skorProses({ tiket: ringkas, laporanWasdal }) }
+}
+
+// ---------------------------------------------------------------- R5a: BMN idle, asuransi, evaluasi kinerja
+const riwayatR5 = (aktor, aksi, catatan = '') => ({ aksi, uid: aktor.uid, nama: aktor.nama || '', catatan, waktu: new Date().toISOString() })
+
+/** Pengelola/KPKNL mengidentifikasi BMN idle atas satu aset. */
+export async function buatIdle({ satker, aset, aktor, tahun = new Date().getFullYear() }) {
+  const ada = (await getDocs(col('satker', satker.id, 'idle'))).docs.map((d) => d.data())
+  if (ada.some((p) => p.asetId === aset.id && !['diserahkan', 'tidak_idle'].includes(p.status))) throw new IdleError('Aset ini sudah dalam proses BMN idle')
+  const r = doc(col('satker', satker.id, 'idle'))
+  await setDoc(r, {
+    nomor: nomorIdle(satker.kode, tahun, ada.length + 1), asetId: aset.id,
+    ringkasAset: `${aset.kodeBarang} · NUP ${aset.nup} · ${aset.namaBarang}`, nilai: aset.nilai || 0,
+    status: 'identifikasi', riwayat: [riwayatR5(aktor, 'identifikasi')], dibuatOleh: aktor.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  })
+  return r.id
+}
+
+/** Menjalankan aksi BMN idle. Penyerahan membukukan transaksi "Penyerahan kepada Pengelola" dalam transaksi Firestore yang sama. */
+export async function aksiIdle({ satkerId, dok, kode, pihak, isi = {}, aktor, ref = REFERENSI_DEFAULT }) {
+  const patch = terapkanAksiIdle(dok, kode, pihak, isi)
+  const r = doc(db, 'satker', satkerId, 'idle', dok.id)
+  const data = { ...patch, riwayat: arrayUnion(riwayatR5(aktor, kode, isi.catatan || isi.alasan || isi.nomor || '')), updatedAt: serverTimestamp() }
+  if (kode !== 'serahkan') return updateDoc(r, data)
+  await catatTransaksi({
+    satkerId, asetId: dok.asetId, uid: aktor.uid, ref, sumber: { idleId: dok.id },
+    input: { jenis: 'penyerahan_ke_pengelola', tanggal: isi.tanggal, dokumen: { jenis: 'BAST Penyerahan BMN Idle', nomor: isi.nomor }, keterangan: `Penetapan ${dok.penetapan?.nomor || ''}` },
+    tambahan: (tx, { trxId }) => tx.update(r, { ...data, trxId }),
+  })
+}
+
+export async function simpanAsuransi(satkerId, tahun, data) {
+  await setDoc(doc(db, 'satker', satkerId, 'asuransi', String(tahun)), { ...data, tahun: Number(tahun), updatedAt: serverTimestamp() }, { merge: true })
+}
+export async function putusAsuransi({ satkerId, tahun, setuju, catatan, aktor }) {
+  if (!setuju && !catatan?.trim()) throw new Error('Catatan pengembalian wajib diisi')
+  await updateDoc(doc(db, 'satker', satkerId, 'asuransi', String(tahun)), {
+    status: setuju ? 'disetujui' : 'dikembalikan', telaah: { catatan: catatan || '', oleh: aktor.nama || '', tanggal: new Date().toISOString().slice(0, 10) }, updatedAt: serverTimestamp(),
+  })
+}
+
+export async function buatEvaluasi({ satker, aset, sifat, aktor }) {
+  const n = (await getDocs(col('satker', satker.id, 'evaluasi'))).size
+  const r = doc(col('satker', satker.id, 'evaluasi'))
+  await setDoc(r, {
+    nomor: `EVK-${satker.kode}-${new Date().getFullYear()}-${String(n + 1).padStart(3, '0')}`, asetId: aset.id,
+    ringkasAset: `${aset.kodeBarang} · NUP ${aset.nup} · ${aset.namaBarang}`, sifat, status: 'draft',
+    tim: { nomorST: '', anggota: [] }, teknis: {}, utilisasi: {}, finansial: {}, simpulan: '', monitoring: [], tindakLanjut: '',
+    dibuatOleh: aktor.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  })
+  return r.id
+}
+export async function simpanEvaluasi(satkerId, id, patch) {
+  await updateDoc(doc(db, 'satker', satkerId, 'evaluasi', id), { ...patch, updatedAt: serverTimestamp() })
 }

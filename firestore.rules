@@ -40,6 +40,10 @@ service cloud.firestore {
     function STATUS_AKHIR_TIKET() { return ['9.1', '9.2', '9.3']; }
     function isApip(s) { return signedIn() && request.auth.uid in satkerDoc(s).get('apipUids', []); }
     function berubah() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    // Alur penetapan BMN idle (sama dengan AKSI_IDLE di src/lib/idle.js; dijaga tests/r5a.test.js)
+    function TRANSISI_IDLE() {
+      return ['identifikasi>klarifikasi:pengelola', 'klarifikasi>dijawab:satker', 'dijawab>ditetapkan:pengelola', 'dijawab>tidak_idle:pengelola', 'ditetapkan>diserahkan:satker'];
+    }
     function trxPath(s, t) { return /databases/$(database)/documents/satker/$(s)/transaksi/$(t); }
     function asetPath(s, a) { return /databases/$(database)/documents/satker/$(s)/aset/$(a); }
 
@@ -211,6 +215,47 @@ service cloud.firestore {
                     && request.resource.data.get('otomatis', null) != null
                     && request.resource.data.dikirimPada == request.time
                     && request.resource.data.tepatWaktu == (request.time <= periode().batasAt))));
+        allow delete: if false;
+      }
+
+      // BMN idle: identifikasi oleh Pengelola/KPKNL (dosen atau analis), jawaban & penyerahan oleh satker.
+      // Penyerahan wajib berpasangan dengan transaksi "Penyerahan kepada Pengelola" atas aset yang sama.
+      match /idle/{id} {
+        function pihak() { return (isStaff() || isAnalis(s)) ? 'pengelola' : 'satker'; }
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
+        allow create: if (isStaff() || isAnalis(s)) && request.resource.data.status == 'identifikasi'
+          && exists(asetPath(s, request.resource.data.asetId));
+        allow update: if (isStaff() || isMember(s) || isAnalis(s))
+          && (resource.data.status + '>' + request.resource.data.status + ':' + pihak()) in TRANSISI_IDLE()
+          && berubah().hasOnly(['status', 'klarifikasi', 'jawaban', 'penetapan', 'catatanPengelola', 'bast', 'trxId', 'riwayat', 'updatedAt'])
+          && (request.resource.data.status != 'diserahkan'
+              || (getAfter(trxPath(s, request.resource.data.trxId)).data.jenis == 'penyerahan_ke_pengelola'
+                  && getAfter(trxPath(s, request.resource.data.trxId)).data.asetId == resource.data.asetId
+                  && getAfter(asetPath(s, resource.data.asetId)).data.trxTerakhir == request.resource.data.trxId));
+        allow delete: if false;
+      }
+
+      // Rencana asuransi BMN per tahun: disusun satker, ditelaah Pengelola (dosen).
+      match /asuransi/{tahun} {
+        allow read: if isStaff() || isMember(s);
+        allow create: if isMember(s) && request.resource.data.status == 'draft';
+        allow update: if (isMember(s) && resource.data.status in ['draft', 'dikembalikan']
+              && request.resource.data.status in ['draft', 'diajukan']
+              && !berubah().hasAny(['telaah']))
+          || (isStaff() && resource.data.status == 'diajukan'
+              && request.resource.data.status in ['disetujui', 'dikembalikan']
+              && berubah().hasOnly(['status', 'telaah', 'updatedAt']));
+        allow delete: if false;
+      }
+
+      // Evaluasi kinerja BMN: kertas kerja oleh tim (dosen/analis); satker mencatat tindak lanjut & monitoring triwulan.
+      match /evaluasi/{id} {
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
+        allow create: if (isStaff() || isAnalis(s)) && request.resource.data.status == 'draft';
+        allow update: if ((isStaff() || isAnalis(s)) && resource.data.status != 'selesai'
+              && (request.resource.data.status != 'selesai' || isStaff()))
+          || (isMember(s) && resource.data.status == 'laporan'
+              && berubah().hasOnly(['monitoring', 'tindakLanjut', 'updatedAt']));
         allow delete: if false;
       }
 

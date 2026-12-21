@@ -642,3 +642,32 @@ describe('penilaian proses & langkah skenario bertipe tiket (R4c)', () => {
     assert.equal(n.langkah[0].skor, 1)
   })
 })
+
+describe('R5a: BMN idle sampai penyerahan kepada Pengelola', () => {
+  test('identifikasi → klarifikasi → jawab → tetapkan → serahkan (transaksi + LBKP konsisten)', async () => {
+    await masuk('mhs1')
+    const satDoc = { id: s1.id, ...(await getDoc(doc(db, 'satker', s1.id))).data() }
+    const target = (await ambil('satker', s1.id, 'aset')).find((a) => a.status === 'aktif' && a.kodeBarang.startsWith('3.') && a.intrakomptabel)
+    await lib.ubahAtributAset(s1.id, target.id, { statusPenggunaan: 'idle' })
+    const op = { uid: uid.mhs1, nama: 'Mahasiswa Satu' }
+    const dsn = { uid: uid.dosen, nama: 'Dr. Dosen' }
+    await masuk('dosen')
+    const id = await lib.buatIdle({ satker: satDoc, aset: target, aktor: dsn, tahun: 2027 })
+    await assert.rejects(lib.buatIdle({ satker: satDoc, aset: target, aktor: dsn }), /sudah dalam proses/)
+    const baca = async () => ({ id, ...(await getDoc(doc(db, 'satker', s1.id, 'idle', id))).data() })
+    await lib.aksiIdle({ satkerId: s1.id, dok: await baca(), kode: 'klarifikasi', pihak: 'pengelola', isi: { nomor: 'S-10/KPKNL/2027', tanggal: '2027-02-01', batasJawab: '2027-02-15' }, aktor: dsn })
+    await masuk('mhs1')
+    await lib.aksiIdle({ satkerId: s1.id, dok: await baca(), kode: 'jawab', pihak: 'satker', isi: { pilihan: 'tidak_digunakan', alasan: 'Sudah diganti unit baru' }, aktor: op })
+    await masuk('dosen')
+    await lib.aksiIdle({ satkerId: s1.id, dok: await baca(), kode: 'tetapkan', pihak: 'pengelola', isi: { nomor: 'KEP-3/2027', tanggal: '2027-02-20' }, aktor: dsn })
+    await masuk('mhs1')
+    await lib.aksiIdle({ satkerId: s1.id, dok: await baca(), kode: 'serahkan', pihak: 'satker', isi: { nomor: 'BAST-IDL-1', tanggal: '2027-03-01' }, aktor: op, ref: REFERENSI_DEFAULT })
+    const d = await baca()
+    assert.equal(d.status, 'diserahkan')
+    const trx = (await ambil('satker', s1.id, 'transaksi')).find((t) => t.id === d.trxId)
+    assert.equal(trx.jenis, 'penyerahan_ke_pengelola')
+    assert.equal(trx.asetId, target.id)
+    assert.equal(d.riwayat.length, 5)
+    cekLBKP(await ambil('satker', s1.id, 'aset'), await ambil('satker', s1.id, 'transaksi'))
+  })
+})
