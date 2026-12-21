@@ -3,12 +3,12 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, ChevronDown, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
-import { useCollection } from '../lib/hooks.js'
+import { useCollection, useDoc } from '../lib/hooks.js'
 import { TINGKAT, skorKepatuhan, temuanWasdal } from '../lib/wasdal.js'
 import { tanggalID } from '../lib/bmn.js'
 import PerluSatker from '../components/PerluSatker.jsx'
 import { Badge, Button, Card, PageHeader, Tabs, TombolEkspor } from '../components/ui.jsx'
-import { Konsolidasi, LaporanPeriodik, Pemantauan, Penertiban } from './WasdalPeriodik.jsx'
+import { Konsolidasi, KonsolidasiEselon1, LaporanPeriodik, Pemantauan, Penertiban } from './WasdalPeriodik.jsx'
 import { labelAset } from './Aset.jsx'
 
 export const TONE_TINGKAT = { tinggi: 'rose', sedang: 'amber', rendah: 'blue' }
@@ -24,10 +24,12 @@ export function useWasdal() {
 }
 
 export default function Wasdal() {
-  const { isStaff } = useAuth()
+  const { isStaff, user, profil } = useAuth()
   const [tab, setTab] = useState('sistem')
+  const tugas = useDoc(!isStaff && profil?.kelasId && user ? ['kelas', profil.kelasId, 'penugasan', user.uid] : null).data
   const tabs = [['sistem', 'Pemantauan oleh Sistem'], ['laporan', 'Laporan periodik'], ['penertiban', 'Penertiban'], ['pemantauan', 'Pemantauan insidentil']]
-  if (isStaff) tabs.push(['konsolidasi', 'Konsolidasi Pengguna Barang'])
+  if (isStaff) tabs.push(['konsolidasi', 'Konsolidasi berjenjang'])
+  else if (tugas?.eselon1?.length) tabs.push(['eselon1', 'Konsolidasi Eselon I'])
   const isi = { sistem: <Isi />, laporan: <LaporanPeriodik />, penertiban: <Penertiban />, pemantauan: <Pemantauan /> }
   return (
     <>
@@ -36,7 +38,7 @@ export default function Wasdal() {
         desc="Pemantauan otomatis atas pembukuan, kelengkapan dokumen, penggunaan, dan penghapusan BMN satker; laporan wasdal periodik, penertiban, dan pemantauan insidentil."
       />
       <Tabs items={tabs} value={tab} onChange={setTab} />
-      {tab === 'konsolidasi' ? <Konsolidasi /> : <PerluSatker>{isi[tab]}</PerluSatker>}
+      {tab === 'konsolidasi' ? <Konsolidasi /> : tab === 'eselon1' ? <KonsolidasiEselon1 /> : <PerluSatker>{isi[tab]}</PerluSatker>}
     </>
   )
 }

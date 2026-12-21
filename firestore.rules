@@ -114,6 +114,7 @@ service cloud.firestore {
     // Antrean lintas satker untuk dosen (collection group query di menu Penelaahan)
     match /{path=**}/rkbmn/{id} { allow read: if isStaff(); }
     match /{path=**}/usulan/{id} { allow read: if isStaff(); }
+    match /{path=**}/inventarisasi/{id} { allow read: if isStaff(); }
     // Antrean tiket lintas satker: koordinator (dosen) semua; analis hanya tiket yang didisposisikan kepadanya.
     match /{path=**}/tiket/{id} {
       allow read: if isStaff() || (signedIn() && resource.data.get('analisUid', '') == request.auth.uid);
@@ -125,6 +126,33 @@ service cloud.firestore {
     match /kelas/{k}/periodeWasdal/{p} {
       allow read: if signedIn();
       allow write: if isStaff();
+    }
+
+    // Inventarisasi payung tingkat Pengguna Barang (kelas): disusun dan diturunkan dosen ke satker.
+    match /kelas/{k}/inventarisasiPayung/{id} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+
+    // Konsolidasi wasdal berjenjang: snapshot per jenjang, tidak dapat diubah. Eselon I = mahasiswa yang ditugaskan
+    // (hanya satker binaannya); Pengguna Barang → Kantor Wilayah → Direktorat diperankan dosen secara berurutan.
+    match /kelas/{k}/konsolidasiWasdal/{id} {
+      function penugasanSaya() { return /databases/$(database)/documents/kelas/$(k)/penugasan/$(request.auth.uid); }
+      function jenjang(t) { return /databases/$(database)/documents/kelas/$(k)/konsolidasiWasdal/$(request.resource.data.periodeId + '-' + t); }
+      function d() { return request.resource.data; }
+      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if d().uid == request.auth.uid && (
+          (isStaff() && id == d().periodeId + '-' + d().tingkat
+            && (d().tingkat == 'pengguna_barang'
+              || (d().tingkat == 'kanwil' && exists(jenjang('pengguna_barang')))
+              || (d().tingkat == 'direktorat' && exists(jenjang('kanwil')))))
+          || (signedIn() && d().tingkat == 'eselon1'
+            && id == d().periodeId + '-eselon1-' + request.auth.uid
+            && exists(penugasanSaya())
+            && d().satkerIds.size() > 0
+            && d().satkerIds.hasOnly(get(penugasanSaya()).data.get('eselon1', []))));
+      allow update: if false;
+      allow delete: if isStaff();
     }
 
     match /kelas/{k}/penugasan/{uid} {
@@ -202,7 +230,7 @@ service cloud.firestore {
       match /laporanWasdal/{p} {
         function periode() { return get(/databases/$(database)/documents/kelas/$(satkerDoc(s).kelasId)/periodeWasdal/$(p)).data; }
         function manualTetap() { return request.resource.data.get('manual', {}).keys().hasOnly(resource.data.get('manual', {}).keys()); }
-        allow read: if isStaff() || isMember(s);
+        allow read: if isStaff() || isMember(s) || ditugasi(s, 'eselon1');
         allow create: if isMember(s)
           && request.resource.data.status == 'draft'
           && request.resource.data.periodeId == p
@@ -439,8 +467,12 @@ service cloud.firestore {
         }
       }
 
+      // Sesi yang diturunkan dari inventarisasi payung (payungId) tidak dapat dibuat, dilepas, atau dihapus satker.
       match /inventarisasi/{id} {
-        allow read, write: if isStaff() || isMember(s);
+        allow read: if isStaff() || isMember(s);
+        allow create: if isStaff() || (isMember(s) && !('payungId' in request.resource.data));
+        allow update: if isStaff() || (isMember(s) && !berubah().hasAny(['payungId', 'payungNomor', 'batas', 'tim', 'nomorST']));
+        allow delete: if isStaff() || (isMember(s) && !('payungId' in resource.data));
       }
 
       match /pnbp/{id} {

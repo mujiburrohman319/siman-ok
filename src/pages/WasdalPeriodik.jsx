@@ -1,7 +1,7 @@
 // Laporan Wasdal periodik (R4c): laporan satker, penertiban, pemantauan insidentil, dan konsolidasi Pengguna Barang.
 import { useEffect, useMemo, useState } from 'react'
-import { doc, getDoc, orderBy } from 'firebase/firestore'
-import { CalendarClock, ClipboardCheck, FileDown, Plus, Search, Send, ShieldCheck, Sparkles, Trash2, Undo2, Users } from 'lucide-react'
+import { doc, getDoc, orderBy, where } from 'firebase/firestore'
+import { CalendarClock, ClipboardCheck, FileDown, Layers, Plus, Search, Send, ShieldCheck, Sparkles, Trash2, Undo2, Users } from 'lucide-react'
 import { db } from '../lib/firebase.js'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
@@ -10,10 +10,10 @@ import { tanggalID } from '../lib/bmn.js'
 import {
   BENTUK_PENERTIBAN, JENIS_KETIDAKSESUAIAN, JENIS_MANUAL, JENIS_PERIODE, LABEL_KETEPATAN, RENCANA_TL, STATUS_ADMINISTRASI,
   STATUS_LAPANGAN, STATUS_LAPORAN, STATUS_PENERTIBAN, barisLaporan, cekSelesaiPenertiban, isianLengkap, konsolidasi,
-  rekapKetidaksesuaian, syaratKirim, tahapPeriode,
+  TINGKAT_KONSOLIDASI, rekapKetidaksesuaian, snapshotKonsolidasi, syaratKirim, syaratKonsolidasi, tahapPeriode,
 } from '../lib/wasdalPeriodik.js'
 import {
-  buatLaporanWasdal, generateLaporanWasdal, hapusManualWasdal, kirimLaporanWasdal, putuskanLaporanWasdal, selesaikanPemantauan,
+  buatLaporanWasdal, generateLaporanWasdal, hapusManualWasdal, kirimKonsolidasiWasdal, kirimLaporanWasdal, putuskanLaporanWasdal, selesaikanPemantauan,
   simpanIsianWasdal, simpanPemantauan, simpanPenertiban, simpanPeriodeWasdal, tambahManualWasdal,
 } from '../lib/db.js'
 import { Alert, Badge, Button, Card, Field, Input, Kosong, Modal, Select, Table, Td, Textarea, TombolEkspor } from '../components/ui.jsx'
@@ -417,6 +417,7 @@ export function Konsolidasi() {
               {k.gabung.map((g) => <tr key={g.jenis}><Td>{g.label}</Td><Td right>{g.jumlah}</Td><Td right>{g.otomatis}</Td><Td right>{g.sudah}</Td></tr>)}
             </Table>
           </Card>
+          <KonsolidasiBerjenjang kelasId={kelasId} kelasNama={kelasList.find((x) => x.id === kelasId)?.nama || ''} periode={periode} k={k} />
         </>
       )}
 
@@ -426,6 +427,160 @@ export function Konsolidasi() {
       <Modal open={!!kembali} onClose={() => setKembali(null)} title={`Kembalikan laporan ${kembali?.kode || ''}`}>
         {kembali && <FormKembali onKirim={async (c) => { await putus(kembali, false, c); setKembali(null) }} />}
       </Modal>
+    </div>
+  )
+}
+
+const LABEL_TINGKAT = Object.fromEntries(TINGKAT_KONSOLIDASI.map((t) => [t.id, t]))
+
+/** Ringkas satu dokumen konsolidasi (snapshot rekap). */
+function RingkasKonsolidasi({ d }) {
+  const r = d.rekap || {}
+  return (
+    <div className="text-xs text-slate-600">
+      <p>{d.nama || '—'} · {waktuStr(d.dikirimPada)}</p>
+      <p>Satker {r.sudahKirim ?? 0}/{r.jumlahSatker ?? 0} kirim · tepat {r.tepat ?? 0} · terlambat {r.terlambat ?? 0} · diterima {r.diterima ?? 0} · aset tidak sesuai {r.asetTidakSesuai ?? 0} ({r.sudahDikoreksi ?? 0} dikoreksi)</p>
+      {d.catatan && <p className="mt-0.5 italic">“{d.catatan}”</p>}
+    </div>
+  )
+}
+
+const eksporJenjang = (judul, sub, docs) => ({
+  judul, sheet: 'Berjenjang', subjudul: sub,
+  kolom: [{ label: 'Jenjang' }, { label: 'Pengirim' }, { label: 'Dikirim' }, { label: 'Satker', tipe: 'angka' }, { label: 'Sudah kirim', tipe: 'angka' }, { label: 'Tepat', tipe: 'angka' }, { label: 'Terlambat', tipe: 'angka' }, { label: 'Diterima', tipe: 'angka' }, { label: 'Aset tidak sesuai', tipe: 'angka' }, { label: 'Sudah dikoreksi', tipe: 'angka' }, { label: 'Catatan' }],
+  baris: docs.map((d) => { const r = d.rekap || {}; return [LABEL_TINGKAT[d.tingkat]?.label || d.tingkat, d.nama || '', waktuStr(d.dikirimPada), r.jumlahSatker ?? 0, r.sudahKirim ?? 0, r.tepat ?? 0, r.terlambat ?? 0, r.diterima ?? 0, r.asetTidakSesuai ?? 0, r.sudahDikoreksi ?? 0, d.catatan || ''] }),
+})
+
+/** Konsolidasi berjenjang (dosen): Eselon I (dikirim mahasiswa) → Pengguna Barang → Kantor Wilayah → Direktorat. */
+function KonsolidasiBerjenjang({ kelasId, kelasNama, periode, k }) {
+  const { user, profil } = useAuth()
+  const toast = useToast()
+  const konfirmasi = useKonfirmasi()
+  const docs = useCollection(['kelas', kelasId, 'konsolidasiWasdal'], [where('periodeId', '==', periode.id)], [kelasId, periode.id]).data
+  const [catatan, setCatatan] = useState({})
+  const ada = { eselon1: docs.filter((d) => d.tingkat === 'eselon1') }
+  for (const t of ['pengguna_barang', 'kanwil', 'direktorat']) ada[t] = docs.find((d) => d.tingkat === t) || null
+  const kirim = async (t) => {
+    if (!(await konfirmasi({ judul: `Kirim konsolidasi ${t.label}?`, pesan: 'Snapshot rekap saat ini disimpan dan tidak dapat diubah.', ya: 'Kirim' }))) return
+    try {
+      await kirimKonsolidasiWasdal({ kelasId, periodeId: periode.id, tingkat: t.id, uid: user.uid, nama: profil?.nama || '', satkerIds: k.baris.map((b) => b.satker.id), rekap: snapshotKonsolidasi(k), catatan: catatan[t.id] || '' })
+      toast.sukses(`Konsolidasi ${t.label} dikirim`)
+    } catch (e) { toast.galat(e.message) }
+  }
+  const urut = [...ada.eselon1, ...['pengguna_barang', 'kanwil', 'direktorat'].map((t) => ada[t]).filter(Boolean)]
+  return (
+    <Card icon={Layers} title="Konsolidasi berjenjang" desc="Eselon I (verifikator yang ditugaskan) → Pengguna Barang (K/L) → Kantor Wilayah → Direktorat. Tiap jenjang mengirim snapshot rekap; jenjang berikutnya baru dapat mengirim setelah jenjang sebelumnya."
+      actions={urut.length > 0 && <TombolEkspor nama={`Konsolidasi berjenjang ${periode.nama} ${periode.tahun}`} laporan={() => eksporJenjang('Konsolidasi Wasdal Berjenjang', [`${kelasNama} · ${periode.nama} ${periode.tahun}`], urut)} tandaTangan={['Pengguna Barang', 'Pengelola Barang']} />}>
+      <ol className="space-y-3">
+        <li className="rounded-xl border border-slate-200 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium">1. Eselon I <span className="text-xs font-normal text-slate-500">· sisi Pengguna Barang</span></p><Badge tone={ada.eselon1.length ? 'teal' : 'slate'}>{ada.eselon1.length} dokumen</Badge></div>
+          {ada.eselon1.length ? <div className="mt-2 space-y-2">{ada.eselon1.map((d) => <div key={d.id} className="rounded-lg bg-slate-50 p-2"><p className="text-xs font-medium">Satker binaan: {(d.satkerIds || []).length}</p><RingkasKonsolidasi d={d} /></div>)}</div>
+            : <p className="mt-1 text-xs text-slate-500">Belum ada. Mahasiswa yang ditugaskan sebagai Eselon I (menu Pengguna) mengirim dari tab Wasdal → Konsolidasi Eselon I. Langkah ini tidak memblokir jenjang berikutnya.</p>}
+        </li>
+        {TINGKAT_KONSOLIDASI.filter((t) => t.id !== 'eselon1').map((t, i) => {
+          const d = ada[t.id]
+          const kurang = syaratKonsolidasi(t.id, k, ada)
+          return (
+            <li key={t.id} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium">{i + 2}. {t.label} <span className="text-xs font-normal text-slate-500">· sisi {t.sisi}</span></p>
+                <Badge tone={d ? 'teal' : 'slate'}>{d ? 'Dikirim' : 'Belum'}</Badge>
+              </div>
+              {d ? <div className="mt-2"><RingkasKonsolidasi d={d} /></div> : (
+                <div className="mt-2 space-y-2">
+                  {kurang.length > 0 && <Alert tone="amber">{kurang.join(' · ')}</Alert>}
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input placeholder="Catatan (opsional)" value={catatan[t.id] || ''} onChange={(e) => setCatatan({ ...catatan, [t.id]: e.target.value })} />
+                    <Button size="sm" disabled={kurang.length > 0} onClick={() => kirim(t)}><Send size={14} /> Kirim</Button>
+                  </div>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </Card>
+  )
+}
+
+/** Konsolidasi Eselon I oleh mahasiswa yang ditugaskan (penugasan.eselon1) atas satker binaannya. */
+export function KonsolidasiEselon1() {
+  const { user, profil } = useAuth()
+  const toast = useToast()
+  const konfirmasi = useKonfirmasi()
+  const kelasId = profil?.kelasId
+  const tugas = useDoc(kelasId && user ? ['kelas', kelasId, 'penugasan', user.uid] : null).data
+  const binaan = tugas?.eselon1 || []
+  const periodeList = usePeriode(kelasId)
+  const [pid, setPid] = useState('')
+  useEffect(() => { setPid((p) => p || periodeList[0]?.id || '') }, [periodeList])
+  const periode = periodeList.find((p) => p.id === pid)
+  const milik = useCollection(kelasId && user ? ['kelas', kelasId, 'konsolidasiWasdal'] : null, [where('uid', '==', user?.uid || '-')], [kelasId, user?.uid]).data
+  const [data, setData] = useState(null)
+  const [catatan, setCatatan] = useState('')
+  const kunci = binaan.join(',')
+  useEffect(() => {
+    if (!pid || !binaan.length) { setData(null); return }
+    let batal = false
+    Promise.all(binaan.map(async (s) => {
+      const [sd, ld] = await Promise.all([getDoc(doc(db, 'satker', s)), getDoc(doc(db, 'satker', s, 'laporanWasdal', pid))])
+      return [{ id: s, kode: sd.data()?.kode || s, nama: sd.data()?.nama || '' }, ld.data()]
+    })).then((r) => { if (!batal) setData({ satker: r.map(([x]) => x), laporan: Object.fromEntries(r.filter(([, l]) => l).map(([x, l]) => [x.id, l])) }) })
+      .catch((e) => toast.galat(e.message))
+    return () => { batal = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pid, kunci])
+
+  if (!binaan.length) return <Card><Kosong icon={Layers}>Anda belum ditugaskan sebagai Eselon I. Dosen menetapkan verifikator Eselon I beserta satker binaannya di menu Pengguna.</Kosong></Card>
+  const k = periode && data ? konsolidasi(data.satker, data.laporan, periode) : null
+  const sudah = milik.find((d) => d.periodeId === pid)
+  const kurang = k ? syaratKonsolidasi('eselon1', k, {}) : []
+  const kirim = async () => {
+    if (!(await konfirmasi({ judul: 'Kirim konsolidasi Eselon I?', pesan: 'Snapshot rekap satker binaan dikirim ke Pengguna Barang dan tidak dapat diubah.', ya: 'Kirim' }))) return
+    try {
+      await kirimKonsolidasiWasdal({ kelasId, periodeId: pid, tingkat: 'eselon1', uid: user.uid, nama: profil?.nama || '', satkerIds: binaan, rekap: snapshotKonsolidasi(k), catatan })
+      toast.sukses('Konsolidasi Eselon I dikirim')
+    } catch (e) { toast.galat(e.message) }
+  }
+  return (
+    <div className="space-y-5">
+      <Card icon={Layers} title="Konsolidasi Eselon I" desc={`Anda memverifikasi ${binaan.length} satker binaan. Kirim setelah seluruh satker binaan mengirim laporan wasdal periode ini.`}>
+        <Field label="Periode" className="max-w-xl"><PilihPeriode daftar={periodeList} value={pid} onChange={setPid} /></Field>
+      </Card>
+      {k && (
+        <Card title="Laporan satker binaan" actions={<TombolEkspor nama={`Konsolidasi Eselon I ${periode.nama} ${periode.tahun}`} tandaTangan={['Eselon I']} laporan={() => ({
+          judul: 'Konsolidasi Laporan Wasdal Eselon I', sheet: 'Eselon I', subjudul: [`${periode.nama} ${periode.tahun}`, `Terkirim ${k.sudahKirim}/${k.baris.length} · tepat ${k.tepat} · terlambat ${k.terlambat}`],
+          kolom: [{ label: 'Satker' }, { label: 'Status' }, { label: 'Ketepatan' }, { label: 'Aset tidak sesuai', tipe: 'angka' }, { label: 'Sudah dikoreksi', tipe: 'angka' }],
+          baris: [...k.baris.map((b) => [`${b.satker.kode} · ${b.satker.nama}`, STATUS_LAPORAN[b.status]?.label || 'Belum dibuat', LABEL_KETEPATAN[b.ketepatan][0], b.jumlahAset, b.sudahDikoreksi]), [], ['Rekap gabungan per jenis'], ...k.gabung.map((g) => [g.label, '', '', g.jumlah, g.sudah])],
+        })} />}>
+          <Table head={['Satker', 'Status', 'Ketepatan', 'Aset tidak sesuai']}>
+            {k.baris.map((b) => (
+              <tr key={b.satker.id}>
+                <Td>{b.satker.kode} · {b.satker.nama}</Td>
+                <Td><Badge tone={STATUS_LAPORAN[b.status]?.tone || 'slate'}>{STATUS_LAPORAN[b.status]?.label || 'Belum dibuat'}</Badge></Td>
+                <Td><Badge tone={LABEL_KETEPATAN[b.ketepatan][1]}>{LABEL_KETEPATAN[b.ketepatan][0]}</Badge></Td>
+                <Td right>{b.jumlahAset} <span className="text-xs text-slate-400">({b.sudahDikoreksi} dikoreksi)</span></Td>
+              </tr>
+            ))}
+          </Table>
+          <div className="mt-4 space-y-2">
+            {sudah ? <Alert tone="teal">Sudah dikirim. <RingkasKonsolidasi d={sudah} /></Alert> : (
+              <>
+                {kurang.length > 0 && <Alert tone="amber">{kurang.join(' · ')}</Alert>}
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input placeholder="Catatan untuk Pengguna Barang (opsional)" value={catatan} onChange={(e) => setCatatan(e.target.value)} />
+                  <Button disabled={kurang.length > 0} onClick={kirim}><Send size={14} /> Kirim konsolidasi</Button>
+                </div>
+              </>
+            )}
+          </div>
+        </Card>
+      )}
+      {milik.length > 0 && (
+        <Card title="Riwayat konsolidasi Anda">
+          <div className="space-y-2">{milik.map((d) => <div key={d.id} className="rounded-lg bg-slate-50 p-2"><p className="text-xs font-medium">{periodeList.find((p) => p.id === d.periodeId)?.nama || d.periodeId}</p><RingkasKonsolidasi d={d} /></div>)}</div>
+        </Card>
+      )}
     </div>
   )
 }

@@ -172,3 +172,43 @@ export function cekSelesaiPenertiban(p, temuanSekarang = []) {
   if (tersisa.length) kurang.push(`Temuan masih muncul di Pemantauan oleh Sistem: ${tersisa.map((j) => JENIS_KETIDAKSESUAIAN[j] || j).join(', ')}`)
   return kurang
 }
+
+// ---------------------------------------------------------------- konsolidasi berjenjang (R5c)
+// Eselon I (mahasiswa yang ditugaskan, untuk satker binaannya) → Pengguna Barang (dosen) → Pengelola Barang:
+// Kantor Wilayah → Direktorat (dosen memerankan). Setiap jenjang mengirim satu snapshot rekap yang tidak dapat diubah.
+export const TINGKAT_KONSOLIDASI = [
+  { id: 'eselon1', label: 'Eselon I', sisi: 'Pengguna Barang' },
+  { id: 'pengguna_barang', label: 'Pengguna Barang (K/L)', sisi: 'Pengguna Barang' },
+  { id: 'kanwil', label: 'Kantor Wilayah', sisi: 'Pengelola Barang' },
+  { id: 'direktorat', label: 'Direktorat', sisi: 'Pengelola Barang' },
+]
+export const idKonsolidasi = (periodeId, tingkat, uid) => (tingkat === 'eselon1' ? `${periodeId}-eselon1-${uid}` : `${periodeId}-${tingkat}`)
+
+/** Snapshot rekap yang disimpan pada dokumen konsolidasi (hasil konsolidasi()). */
+export function snapshotKonsolidasi(k) {
+  return {
+    jumlahSatker: k.baris.length, sudahKirim: k.sudahKirim, tepat: k.tepat, terlambat: k.terlambat,
+    diterima: k.baris.filter((b) => b.status === 'diterima').length,
+    asetTidakSesuai: k.baris.reduce((s, b) => s + b.jumlahAset, 0),
+    sudahDikoreksi: k.baris.reduce((s, b) => s + b.sudahDikoreksi, 0),
+    gabung: k.gabung.map((g) => ({ jenis: g.jenis, label: g.label, jumlah: g.jumlah, sudah: g.sudah })),
+  }
+}
+
+/**
+ * Syarat mengirim konsolidasi pada satu jenjang. k = konsolidasi() atas satker jenjang itu;
+ * ada = {pengguna_barang, kanwil, direktorat: dokumen|null, eselon1: [dokumen]}.
+ */
+export function syaratKonsolidasi(tingkat, k, ada = {}) {
+  const kurang = []
+  if (!k?.baris?.length) kurang.push('Tidak ada satker pada jenjang ini')
+  if (ada[tingkat] && tingkat !== 'eselon1') kurang.push('Konsolidasi jenjang ini sudah dikirim')
+  if (tingkat === 'eselon1' && k && k.sudahKirim < k.baris.length) kurang.push(`Baru ${k.sudahKirim}/${k.baris.length} satker binaan mengirim laporan`)
+  if (tingkat === 'pengguna_barang' && k) {
+    const belum = k.baris.filter((b) => b.status !== 'diterima').length
+    if (belum) kurang.push(`${belum} laporan satker belum diterima Pengguna Barang`)
+  }
+  if (tingkat === 'kanwil' && !ada.pengguna_barang) kurang.push('Pengguna Barang belum mengirim konsolidasi')
+  if (tingkat === 'direktorat' && !ada.kanwil) kurang.push('Kantor Wilayah belum mengirim konsolidasi')
+  return kurang
+}

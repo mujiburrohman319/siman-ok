@@ -15,11 +15,12 @@ import {
 } from './pengelolaan.js'
 import {
   WasdalError, barisLaporan, barisOtomatis, cekSelesaiPenertiban, cekTambahManual, nomorPenertiban, penertibanBaru, syaratKirim,
-  tahapPeriode, tepatWaktu, waktuPeriode,
+  idKonsolidasi, tahapPeriode, tepatWaktu, waktuPeriode,
 } from './wasdalPeriodik.js'
 import { ringkasTiket, skorProses } from './penilaianProses.js'
 import { IdleError, nomorIdle, terapkanAksiIdle } from './idle.js'
 import { terapkanAksiRKBMN } from './perencanaan.js'
+import { PayungError, nomorPayung, sesiTurunan, syaratTutup } from './inventarisasiPayung.js'
 
 const col = (...p) => collection(db, ...p)
 
@@ -216,6 +217,45 @@ export async function buatInventarisasi(satkerId, data) {
 
 export async function simpanInventarisasi(satkerId, id, patch) {
   await updateDoc(doc(db, 'satker', satkerId, 'inventarisasi', id), { ...patch, updatedAt: serverTimestamp() })
+}
+
+// ---------------------------------------------------------------- Inventarisasi payung (R5c)
+/** Dosen menyimpan rencana inventarisasi payung (draf). Nomor dibuat saat pertama disimpan. */
+export async function simpanPayung(kelasId, id, data) {
+  if (id) return void (await updateDoc(doc(db, 'kelas', kelasId, 'inventarisasiPayung', id), { ...data, updatedAt: serverTimestamp() }))
+  const ada = await getDocs(query(col('kelas', kelasId, 'inventarisasiPayung'), where('tahun', '==', Number(data.tahun))))
+  const r = await addDoc(col('kelas', kelasId, 'inventarisasiPayung'), { ...data, nomor: nomorPayung(data.tahun, ada.size + 1), status: 'draft', createdAt: serverTimestamp() })
+  return r.id
+}
+
+/** Turunkan payung ke satker sasaran: satu sesi inventarisasi per satker + status payung berjalan, dalam satu batch. */
+export async function turunkanPayung(kelasId, payung) {
+  const isi = sesiTurunan(payung, payung.id)
+  const b = writeBatch(db)
+  const sesiIds = {}
+  for (const s of payung.satkerIds) {
+    const r = doc(col('satker', s, 'inventarisasi'))
+    sesiIds[s] = r.id
+    b.set(r, { ...isi, status: 'berjalan', createdAt: serverTimestamp() })
+  }
+  b.update(doc(db, 'kelas', kelasId, 'inventarisasiPayung', payung.id), { status: 'berjalan', sesiIds, diturunkanPada: new Date().toISOString(), updatedAt: serverTimestamp() })
+  await b.commit()
+}
+
+/** Tutup payung dengan Laporan Hasil Inventarisasi tingkat Pengguna Barang (rekap dibekukan). */
+export async function tutupPayung(kelasId, payung, laporan, rekap) {
+  const kurang = syaratTutup(payung, rekap, laporan)
+  if (kurang.length) throw new PayungError(kurang.join('; '))
+  await updateDoc(doc(db, 'kelas', kelasId, 'inventarisasiPayung', payung.id), {
+    status: 'selesai', laporan: { ...laporan, rekap: { total: rekap.total, selesai: rekap.selesai, tepatWaktu: rekap.tepatWaktu, persenDitemukan: rekap.persenDitemukan } }, updatedAt: serverTimestamp(),
+  })
+}
+
+// ---------------------------------------------------------------- Konsolidasi wasdal berjenjang (R5c)
+export async function kirimKonsolidasiWasdal({ kelasId, periodeId, tingkat, uid, nama, satkerIds, rekap, catatan = '' }) {
+  await setDoc(doc(db, 'kelas', kelasId, 'konsolidasiWasdal', idKonsolidasi(periodeId, tingkat, uid)), {
+    periodeId, tingkat, uid, nama, satkerIds, rekap, catatan, status: 'dikirim', dikirimPada: serverTimestamp(),
+  })
 }
 
 // ---------------------------------------------------------------- Data contoh
