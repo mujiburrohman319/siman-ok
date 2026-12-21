@@ -35,7 +35,9 @@ export default function Kesiapan() {
 
   const mulai = async () => {
     setJalan(true)
-    const ctx = { kelasId: kelas[0]?.id }
+    // Daftar kelas bisa belum termuat saat tombol ditekan: ambil langsung agar cek R5c tidak terlewati.
+    const kelasId = kelas[0]?.id || (await getDocs(query(collection(db, 'kelas'), limit(1))).catch(() => null))?.docs[0]?.id
+    const ctx = { kelasId }
     const r = await Promise.all(DAFTAR_CEK.map((c) => jalankan(c, ctx)))
     setHasil([...konfig, ...r]); setJalan(false)
   }
