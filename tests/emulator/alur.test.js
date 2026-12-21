@@ -615,3 +615,30 @@ describe('laporan wasdal periodik → konsolidasi → penertiban (R4c)', () => {
     assert.equal(hasil.penertiban, 1) // penertiban lama aset itu sudah selesai
   })
 })
+
+describe('penilaian proses & langkah skenario bertipe tiket (R4c)', () => {
+  test('dosen menghitung skor proses dari log tiket + laporan wasdal; langkah tiket dinilai', async () => {
+    const { nilaiSkenario } = await import('../../src/lib/penilaian.js')
+    const { skorAnalis } = await import('../../src/lib/penilaianProses.js')
+    await masuk('dosen')
+    const periode = await ambil('kelas', s1.kelasId, 'periodeWasdal')
+    const d = await lib.muatDataProses(s1.id, periode)
+    const musnah = d.tiket.find((t) => t.jenis === 'pemusnahan')
+    assert.equal(musnah.final, true)
+    assert.ok(musnah.lamaHari >= 0)
+    assert.deepEqual([...musnah.dokumen].sort().slice(0, 3), ['Berita Acara Pemusnahan', 'Berita Acara Penelitian', 'Foto Barang'])
+    assert.ok(musnah.durasiAnalisisJam >= 0)
+    assert.equal(d.laporanWasdal.length, 1)
+    assert.equal(d.laporanWasdal[0].tepatWaktu, true)
+    assert.equal(d.proses.komponen.find((k) => k.kode === 'wasdal').skor, 100)
+    assert.ok(d.proses.skor > 0)
+    assert.ok(skorAnalis(d.tiket)[uid.mhs2].jumlah >= 1)
+
+    const meja = (await ambil('satker', s1.id, 'aset')).find((a) => a.id === musnah.asetIds[0])
+    const skenario = { rubrik: [{ id: 'r1', bobot: 70, sumber: 'otomatis' }, { id: 'r2', bobot: 30, sumber: 'proses' }], langkah: [{ id: 'l1', rubrikId: 'r1', bobot: 1 }] }
+    const kunci = { l1: { tipe: 'tiket', jenisUsulan: 'pemusnahan', target: { kodeBarang: meja.kodeBarang, nup: meja.nup } } }
+    const n = nilaiSkenario(skenario, kunci, [], { tiket: d.tiket, aset: await ambil('satker', s1.id, 'aset'), skorProses: d.proses.skor })
+    assert.equal(n.langkah[0].tiketId, musnah.id)
+    assert.equal(n.langkah[0].skor, 1)
+  })
+})

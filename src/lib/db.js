@@ -17,6 +17,7 @@ import {
   WasdalError, barisLaporan, barisOtomatis, cekSelesaiPenertiban, cekTambahManual, nomorPenertiban, penertibanBaru, syaratKirim,
   tahapPeriode, tepatWaktu, waktuPeriode,
 } from './wasdalPeriodik.js'
+import { ringkasTiket, skorProses } from './penilaianProses.js'
 
 const col = (...p) => collection(db, ...p)
 
@@ -694,4 +695,24 @@ export async function selesaikanPemantauan({ satker, pemantauan, baNomor, aktor 
   }))
   await b.commit()
   return { penertiban: baru.length }
+}
+
+// ---------------------------------------------------------------- Penilaian proses (R4c)
+/** Data proses satu satker: ringkasan tiket (+ dokumen terunggah) dan laporan wasdal per periode kelas. */
+export async function muatDataProses(satkerId, periode) {
+  const ambil = async (...p) => (await getDocs(collection(db, ...p))).docs.map((d) => ({ id: d.id, ...d.data() }))
+  const [tiket, lampiran, laporan] = await Promise.all([
+    ambil('satker', satkerId, 'tiket'),
+    getDocs(query(collection(db, 'satker', satkerId, 'lampiran'), where('induk.tipe', '==', 'tiket'))).then((q) => q.docs.map((d) => d.data())),
+    ambil('satker', satkerId, 'laporanWasdal'),
+  ])
+  const ringkas = await Promise.all(tiket.map(async (t) => ({
+    ...ringkasTiket(t, await ambil('satker', satkerId, 'tiket', t.id, 'log')),
+    dokumen: lampiran.filter((l) => l.induk?.id === t.id).map((l) => l.jenisDokumen).filter(Boolean),
+  })))
+  const lap = Object.fromEntries(laporan.map((l) => [l.id, l]))
+  const laporanWasdal = periode
+    .filter((p) => lap[p.id]?.dikirimPada || tahapPeriode(p) === 'lewat_batas')
+    .map((p) => ({ dikirimPada: lap[p.id]?.dikirimPada || null, tepatWaktu: !!lap[p.id]?.tepatWaktu }))
+  return { tiket: ringkas, laporanWasdal, proses: skorProses({ tiket: ringkas, laporanWasdal }) }
 }

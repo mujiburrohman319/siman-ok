@@ -1,6 +1,7 @@
 // Penilaian otomatis skenario kasus: jawaban mahasiswa (transaksi yang dibukukan) dibandingkan dengan kunci.
 // Fungsi murni — diuji di tests/penilaian.test.js.
 import { JENIS_TRANSAKSI } from './bmn.js'
+import { cocokkanTiket } from './penilaianProses.js'
 
 /** Konversi angka ke huruf. Sesuaikan dengan pedoman akademik kampus bila berbeda. */
 export const SKALA_HURUF = [[80, 'A'], [75, 'AB'], [70, 'B'], [65, 'BC'], [60, 'C'], [50, 'D'], [0, 'E']]
@@ -9,6 +10,7 @@ export const huruf = (n) => SKALA_HURUF.find(([b]) => n >= b)[1]
 export const SUMBER_RUBRIK = {
   otomatis: 'Otomatis dari langkah skenario',
   wasdal: 'Skor kepatuhan wasdal',
+  proses: 'Skor proses (tiket & laporan wasdal)',
   manual: 'Dinilai dosen',
 }
 
@@ -48,10 +50,18 @@ const skorDari = (k) => {
  * nomor dokumen + jenis sama → nomor dokumen sama → jenis + tanggal sama. Dari kandidat dipilih skor tertinggi.
  * @returns {{id, skor:number, transaksiId:string|null, kriteria:object[]}[]}
  */
-export function nilaiLangkah(langkah, kunciMap, transaksi) {
+export function nilaiLangkah(langkah, kunciMap, transaksi, { tiket = [], aset = [] } = {}) {
   const terpakai = new Set()
+  const tiketTerpakai = new Set()
+  const asetMap = Object.fromEntries(aset.map((a) => [a.id, a]))
   return langkah.map((l) => {
     const kunci = kunciMap?.[l.id]
+    if (kunci?.tipe === 'tiket') {
+      if (!kunci.jenisUsulan) return { id: l.id, skor: 0, tiketId: null, kriteria: [], tanpaKunci: true }
+      const h = cocokkanTiket(kunci, tiket, asetMap, tiketTerpakai)
+      if (h.tiketId) tiketTerpakai.add(h.tiketId)
+      return { id: l.id, tipe: 'tiket', skor: h.skor, tiketId: h.tiketId, kriteria: h.kriteria }
+    }
     if (!kunci?.jenis) return { id: l.id, skor: 0, transaksiId: null, kriteria: [], tanpaKunci: true }
     const bebas = transaksi.filter((t) => !terpakai.has(t.id))
     const nomor = norm(kunci.nomorDokumen)
@@ -74,16 +84,18 @@ export function nilaiLangkah(langkah, kunciMap, transaksi) {
 
 /**
  * Nilai akhir satu satker untuk satu skenario.
- * rubrik: [{id, kode, uraian, bobot, sumber: 'otomatis'|'wasdal'|'manual'}]
+ * rubrik: [{id, kode, uraian, bobot, sumber: 'otomatis'|'wasdal'|'proses'|'manual'}]
  * langkah: [{id, narasi, rubrikId, bobot}]
- * manual: {rubrikId: 0..100}; skorWasdal: 0..100
+ * manual: {rubrikId: 0..100}; skorWasdal: 0..100; skorProses: 0..100|null (lihat penilaianProses.js)
+ * tiket: ringkasTiket(...) + dokumen[] untuk langkah bertipe tiket; aset: daftar aset satker
  */
-export function nilaiSkenario({ rubrik = [], langkah = [] }, kunciMap, transaksi, { manual = {}, skorWasdal = 0 } = {}) {
-  const hasilLangkah = nilaiLangkah(langkah, kunciMap, transaksi)
+export function nilaiSkenario({ rubrik = [], langkah = [] }, kunciMap, transaksi, { manual = {}, skorWasdal = 0, skorProses = null, tiket = [], aset = [] } = {}) {
+  const hasilLangkah = nilaiLangkah(langkah, kunciMap, transaksi, { tiket, aset })
   const perRubrik = rubrik.map((r) => {
     let skor = null
     if (r.sumber === 'manual') skor = manual[r.id] === undefined || manual[r.id] === '' ? null : Math.max(0, Math.min(100, Number(manual[r.id])))
     else if (r.sumber === 'wasdal') skor = skorWasdal
+    else if (r.sumber === 'proses') skor = skorProses
     else {
       const ls = langkah.map((l, i) => ({ l, h: hasilLangkah[i] })).filter(({ l }) => l.rubrikId === r.id)
       const b = ls.reduce((s, { l }) => s + (Number(l.bobot) || 1), 0)

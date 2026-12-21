@@ -37,7 +37,7 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | Path | Isi |
 | --- | --- |
 | `src/lib/bmn.js` | **Logika domain murni** (tanpa Firebase): jenis transaksi, kapitalisasi, penyusutan, LBKP, aturan RKBMN, aksi persetujuan usulan. Semua aturan bisnis baru masuk ke sini dan diuji di `tests/`. |
-| `src/lib/wasdal.js` | Temuan wasdal otomatis (14 jenis) + skor kepatuhan; ringkasan Neraca BMN (Buku Barang vs Daftar Barang). |
+| `src/lib/wasdal.js` | Temuan wasdal otomatis (14 jenis, = "Pemantauan oleh Sistem") + skor kepatuhan; ringkasan Neraca BMN (Buku Barang vs Daftar Barang). |
 | `src/lib/penilaian.js` | Pencocokan jawaban skenario dengan kunci, skor per kriteria/rubrik Sub-CPMK, nilai huruf, templat skenario. |
 | `src/lib/persediaan.js` | Mutasi persediaan FIFO, opname (selisih), LBKP persediaan. |
 | `src/lib/rekonsiliasi.js` | Rekonsiliasi SIMAK-BMN vs SAKTI per akun & per nomor SP2D. |
@@ -47,6 +47,9 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/tiket.js` | Mesin tiket ala SIMAN: status bernomor (1.1 Draf Satker … 9.x akhir), peran (operator, KPB, koordinator, analis), aksi + transisi, nomor tiket `PGL-{kodeSatker}-{tahun}-{urut}`. Daftar transisi wajib sama dengan `TRANSISI_TIKET()` di rules (dijaga `tests/tiket.test.js`). |
 | `src/lib/pengelolaan.js` | Pengelolaan tiga tahap: matriks kewenangan (`pemutusUsulan`, latihan, dapat diedit di Referensi), dokumen wajib per tahap, langkah tindak lanjut per jenis, syarat aksi tiket, billing/NTPN/jadwal PNBP simulasi, lelang, jangka waktu SK, validasi SK & ralat. |
 | `src/lib/cetakSK.js` | Cetak SK persetujuan (PDF, simulasi) + lampiran daftar aset. |
+| `src/lib/cetakKIB.js` | Cetak KIB per aset (PDF + QR) dan label NUP ber-QR (3×8 per A4); `isiKartu()`/`isiQR()` murni. |
+| `src/lib/wasdalPeriodik.js` | Laporan wasdal periodik: waktu periode (WIB), baris otomatis/manual, rekap, syarat kirim, ketepatan, konsolidasi, penertiban. |
+| `src/lib/penilaianProses.js` | Ringkasan tiket dari log, skor proses satker (lama tiket, kelengkapan dokumen, pengembalian, ketepatan wasdal), skor analis, langkah skenario bertipe tiket. |
 | `src/lib/tugas.js` | `useTugasSaya()`: tiket yang menunggu tindakan pengguna (satker sendiri, analis, koordinator). |
 | `src/lib/db.js` | Penulisan Firestore. `catatTransaksi()`/`catatMutasiPersediaan()` memakai `runTransaction` agar data induk dan bukunya selalu konsisten. |
 | `src/lib/akses.js` | Peran, daftar dosen awal (`DOSEN_AWAL`), sinkron profil setelah verifikasi email, aturan ubah peran. |
@@ -56,6 +59,7 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/components/TiketDetail.jsx` | Detail tiket: tahapan, info + pemutus, panel SK, dokumen wajib per tahap, tindak lanjut berurutan, aksi sesuai peran (diblokir bila syarat belum lengkap), log status. |
 | `src/components/ui.jsx`, `umpan.jsx` | Komponen dasar (Card, Table, Tabs, Paging, TombolEkspor…), toast `useToast()`, dialog `useKonfirmasi()`. Aksi yang tidak dapat dibatalkan wajib dikonfirmasi. |
 | `src/data/kib.js` | Field KIB per jenis. |
+| `src/pages/WasdalPeriodik.jsx` | Tab Wasdal: laporan periodik satker, penertiban, pemantauan insidentil, konsolidasi Pengguna Barang (dosen). |
 | `src/pages/*` | Dashboard, Skenario (soal/penilaian), Aset/KIB, Transaksi (Buku Barang), Persediaan, Inventarisasi, Laporan (LBKP, Neraca BMN, DBKP, Intra/Ekstra, DBR, RB/Hilang, PNBP), Rekonsiliasi, Wasdal, RKBMN, Usulan, Telaah (dosen), Tugas Saya, Kelas, Pengguna (dosen), Referensi. Halaman dimuat per bagian (`React.lazy` di `App.jsx`). |
 | `firestore.rules` | Keamanan per peran. Transaksi tidak bisa diubah/dihapus (jejak audit). |
 
@@ -65,11 +69,13 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 users/{uid}            nama, nim, email, role: kpb|pengelola|admin, kelasId, satkerId, emailTerverifikasi
 kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
   penugasan/{uid}      peran ['analis_kpknl'], satkerTugas[satkerId], nama   (diatur dosen di menu Pengguna)
+  periodeWasdal/{id}   nama, jenis, tahun, tglGenerate, batasKirim (ISO) + generateAt/batasAt (Timestamp WIB; dipakai rules)
 referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[], tahunAnggaran, kewenangan[]|null
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
 skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
-  kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}}  (dosen saja)
-  nilai/{satkerId}     total, huruf, rubrik[], langkah[], manual{}, catatan, terbit
+  kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}
+                       | {tipe:'tiket', jenisUsulan, target, batas}}  (dosen saja)
+  nilai/{satkerId}     total, huruf, rubrik[], langkah[], proses{skor, komponen[]}, manual{}, catatan, terbit
 satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids[uid] (kosong = semua anggota KPB)
   tiket/{id}           nomor, modul pengelolaan, jenis, judul, asetIds[], data{}, status, posisi, statusSejak,
                        logTerakhir, analisUid, analisNama, keputusan{nomorSK,tanggal,pemutus,skId,jangkaWaktu},
@@ -81,7 +87,14 @@ satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids
                        (diterbitkan dosen saat menyetujui; satker hanya merekam SK lama)
   aset/{id}            kodeBarang, nup, namaBarang, merk, nilai, tglPerolehan, kondisi B|RR|RB,
                        status aktif|rusak_berat|hilang|dihentikan|dihapus, statusPenggunaan, trxTerakhir,
-                       pemanfaatan{}, intrakomptabel, bersejarah, lokasiRuang, kib{}
+                       pemanfaatan{}, intrakomptabel, bersejarah, lokasiRuang, kib{} (AAB: stnk, stnkBerlaku),
+                       foto{lampiranId, thumb: data URL JPEG ≤40.000 karakter}
+  laporanWasdal/{periodeId} status draft|dikirim|dikembalikan|diterima, manual{asetId:{jenis[],keterangan}} (hanya sebelum
+                       generateAt), otomatis{asetId:{jenis[]}} (sekali, setelah generateAt), digenerate, isian{asetId:{administrasi,
+                       lapangan,rencana}}, dikirimPada (= request.time), tepatWaktu (dicek rules), catatanPB, riwayat[]
+  penertiban/{id}      nomor PNT-, asetId, jenisTemuan[], sumber{tipe laporan|pemantauan,id}, status terbuka|proses|selesai (final),
+                       bentuk, surat{nomor,tanggal}, catatan, riwayat[]
+  pemantauan/{id}      nomor PMT-, judul, tanggal, tim[], temuan{asetId:{jenis,uraian}}, status berjalan|selesai, baNomor (dosen)
   transaksi/{id}       jenis, tanggal, asetId, efek[{akun,nilai}], dokumen{jenis,nomor}, dibuatOleh
   rkbmn/{tahun-jenis}  status draft→reviu_apip→diajukan→disetujui|dikembalikan, baris[], reviuApip, telaah, tandaTangan[],
                        perubahan{status draft|diajukan|disetujui|ditolak, alasan, baris[], telaah}, revisi, riwayatRevisi[]
@@ -153,13 +166,18 @@ Selesai (R1 + sebagian R2):
 - R4b: pengelolaan tiga tahap (permohonan → penetapan/SK → tindak lanjut), matriks kewenangan, dokumen wajib PDF per tahap,
   SK + cetak PDF + ralat, tindak lanjut (perjanjian, billing & NTPN simulasi → Buku PNBP, lelang, BAST/BA → pembukuan),
   perekaman SK lama, pemantauan jangka waktu, Tiket & SK di detail aset.
-  Peta jalan R4c dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
+- R4c: laporan wasdal periodik (periode dosen, generate otomatis, baris manual sebelum generate, isian status/rencana TL,
+  kirim dengan waktu server + ketepatan, BA PDF, bebas ketidaksesuaian), konsolidasi Pengguna Barang (terima/kembalikan,
+  rekap gabungan), penertiban otomatis (selesai bila temuan sistem hilang), pemantauan insidentil + BA;
+  Master Aset (tab detail, foto utama, cetak KIB + QR, label NUP, STNK); rubrik sumber "proses", skor analis,
+  langkah skenario bertipe tiket.
+  Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
 1. Uji coba di proyek Firebase sungguhan (deploy rules + indeks), lalu uji kelas kecil.
 2. Upgrade `react-router-dom` (peringatan `npm audit`) dan bendera masa depan v7.
 3. Wasdal tambahan: opname persediaan semesteran, persediaan usang; temuan dari hasil rekonsiliasi.
-4. Skenario: langkah persediaan & usulan (saat ini hanya transaksi BMN yang dinilai otomatis); salin skenario antar kelas.
+4. Skenario: langkah persediaan (transaksi BMN & tiket usulan sudah dinilai otomatis); salin skenario antar kelas.
 5. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
 
 ## Penyederhanaan yang disengaja
@@ -172,4 +190,7 @@ Backlog (urutan disarankan):
 - Matriks kewenangan & daftar dokumen wajib bersifat latihan; koordinator (dosen) menandatangani atas nama pemutus mana pun.
   Billing hanya untuk tagihan pertama; jadwal periode berikutnya ditampilkan tetapi tidak ditagih.
 - Penilaian otomatis mencocokkan transaksi lewat nomor dokumen; skala huruf di `src/lib/penilaian.js` dapat disesuaikan.
+- Skor proses & analis memakai ambang latihan (`AMBANG_PROSES`): tiket ideal ≤7 hari (0 pada 30 hari), analisis ideal ≤24 jam.
+- Laporan wasdal: baris otomatis = temuan Pemantauan oleh Sistem tingkat aset saat generate (tidak ikut berubah sesudahnya);
+  ketepatan dinilai terhadap batas kirim 23.59 WIB. Penertiban jenis manual selesai cukup dengan surat.
 - Angka SBSK dan kodefikasi adalah contoh; dosen menyesuaikan.
