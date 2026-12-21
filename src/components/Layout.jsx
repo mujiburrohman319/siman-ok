@@ -2,16 +2,18 @@ import { Suspense, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard, Boxes, ArrowLeftRight, FileBarChart, ClipboardList, Send, ScanSearch, Gavel, School, Settings2, LogOut, Menu, X,
-  FlaskConical, Building2, ChevronsUpDown, ShieldCheck, BookOpenCheck, Package, GitCompareArrows, Users,
+  FlaskConical, Building2, ChevronsUpDown, ShieldCheck, BookOpenCheck, Package, GitCompareArrows, Users, Inbox,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useCollection } from '../lib/hooks.js'
 import { Loading } from './ui.jsx'
 import BannerVerifikasi from './BannerVerifikasi.jsx'
+import { useTugasSaya } from '../lib/tugas.js'
 
 const MENU = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/tugas', label: 'Tugas Saya', icon: Inbox, hitung: true },
   { to: '/skenario', label: 'Skenario Kasus', icon: BookOpenCheck },
   { grup: 'Penatausahaan' },
   { to: '/aset', label: 'Daftar Aset & KIB', icon: Boxes },
@@ -49,6 +51,7 @@ export function Logo({ besar }) {
 
 export default function Layout() {
   const lokasi = useLocation()
+  const tugas = useTugasSaya()
   const { profil, isStaff, keluar } = useAuth()
   const { satker, satkerId, setPilihan } = useSatker()
   const [buka, setBuka] = useState(false)
@@ -89,6 +92,7 @@ export default function Layout() {
                     {isActive && <span className="absolute -left-3 top-1.5 bottom-1.5 w-1 rounded-r-full bg-amber-400" />}
                     <m.icon size={17} className={isActive ? 'text-amber-300' : 'text-brand-200/60 group-hover:text-brand-100'} />
                     {m.label}
+                    {m.hitung && tugas.length > 0 && <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-px text-[11px] font-semibold tabular-nums text-brand-950">{tugas.length}</span>}
                   </>
                 )}
               </NavLink>

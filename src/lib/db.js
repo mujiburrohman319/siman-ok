@@ -8,6 +8,7 @@ import { terapkanTransaksi, aksiPersetujuan, REFERENSI_DEFAULT, TransaksiError }
 import { PersediaanError, terapkanMutasi } from './persediaan.js'
 import { potong } from './lampiran.js'
 import { bagiKodefikasi } from './kodefikasi.js'
+import { STATUS_TIKET, TiketError, logDibuat, nomorTiket, terapkanAksi } from './tiket.js'
 
 const col = (...p) => collection(db, ...p)
 
@@ -140,8 +141,11 @@ export async function ajukanUsulan(satkerId, data, uid) {
   return addDoc(col('satker', satkerId, 'usulan'), { ...data, status: 'diajukan', diajukanOleh: uid, createdAt: serverTimestamp() })
 }
 
-/** Dosen (Pengelola Barang) menyetujui usulan: terbitkan SK dan jalankan konsekuensinya pada aset. */
-export async function setujuiUsulan({ satkerId, usulan, nomorSK, catatan, uid, ref }) {
+/**
+ * Konsekuensi persetujuan usulan pengelolaan pada aset: bukukan transaksi atau ubah status penggunaan,
+ * dan catat PNBP sewa. Dipakai usulan lama dan tiket pengelolaan. sumber = {usulanId} | {tiketId}.
+ */
+export async function konsekuensiPersetujuan({ satkerId, usulan, nomorSK, uid, ref, sumber }) {
   const u = { ...usulan, nomorSK }
   const tanggal = new Date().toISOString().slice(0, 10)
   for (const asetId of usulan.asetIds || []) {
@@ -150,7 +154,7 @@ export async function setujuiUsulan({ satkerId, usulan, nomorSK, catatan, uid, r
       await catatTransaksi({
         satkerId, asetId, uid, ref,
         input: { jenis: aksi.jenis, tanggal, dokumen: { jenis: 'SK Penghapusan', nomor: nomorSK }, keterangan: `Persetujuan usulan ${usulan.jenis}` },
-        sumber: { usulanId: usulan.id },
+        sumber,
       })
     } else if (aksi.tipe === 'patch') {
       await updateDoc(doc(db, 'satker', satkerId, 'aset', asetId), { ...aksi.patch, updatedAt: serverTimestamp() })
@@ -161,6 +165,11 @@ export async function setujuiUsulan({ satkerId, usulan, nomorSK, catatan, uid, r
       sumber: 'Sewa BMN', nilai: Number(usulan.nilaiSewa), mitra: usulan.mitra || '', nomorSK, tanggal, createdAt: serverTimestamp(),
     })
   }
+}
+
+/** Dosen (Pengelola Barang) menyetujui usulan lama (sebelum tiket): terbitkan SK dan jalankan konsekuensinya. */
+export async function setujuiUsulan({ satkerId, usulan, nomorSK, catatan, uid, ref }) {
+  await konsekuensiPersetujuan({ satkerId, usulan, nomorSK, uid, ref, sumber: { usulanId: usulan.id } })
   await updateDoc(doc(db, 'satker', satkerId, 'usulan', usulan.id), {
     status: 'disetujui', nomorSK, catatanPengelola: catatan || '', diputusOleh: uid, diputusPada: serverTimestamp(),
   })
@@ -328,4 +337,75 @@ export async function hapusKodefikasi(lamaBagian = 0) {
 export async function muatKodefikasi(meta) {
   const docs = await Promise.all(Array.from({ length: meta?.jumlahBagian || 0 }, (_, i) => getDoc(doc(db, 'referensi', `kodefikasi_${i}`))))
   return docs.flatMap((d) => (d.exists() ? d.data().daftar || [] : []))
+}
+
+// ---------------------------------------------------------------- Tiket (lihat src/lib/tiket.js)
+// satker/{s}/tiket/{id} + log/{id}: setiap perubahan status membuat satu log baru dalam batch yang sama (rules).
+const refTiket = (satkerId, id) => doc(db, 'satker', satkerId, 'tiket', id)
+
+/**
+ * Buat tiket berstatus 1.1 (Draf Satker): nomor urut per modul per tahun, kunci aset, log pertama — satu transaksi.
+ * satker = {id, kode}; aktor = {uid, nama}. Gagal bila ada aset yang sedang dipakai tiket lain.
+ */
+export async function buatTiket({ satker, modul, jenis, judul, asetIds = [], data = {}, aktor, tahun = new Date().getFullYear() }) {
+  return runTransaction(db, async (tx) => {
+    const nomorRef = doc(db, 'satker', satker.id, 'penomoran', `${modul}-${tahun}`)
+    const kunciRefs = asetIds.map((a) => doc(db, 'satker', satker.id, 'asetKunci', a))
+    const [nomorSnap, ...kunciSnaps] = await Promise.all([tx.get(nomorRef), ...kunciRefs.map((r) => tx.get(r))])
+    const dipakai = kunciSnaps.filter((k) => k.exists())
+    if (dipakai.length) throw new TiketError(`${dipakai.length} aset sedang dipakai tiket lain (${dipakai.map((k) => k.data().nomor).join(', ')})`)
+    const n = (nomorSnap.exists() ? nomorSnap.data().n : 0) + 1
+    const tRef = doc(col('satker', satker.id, 'tiket'))
+    const lRef = doc(col('satker', satker.id, 'tiket', tRef.id, 'log'))
+    const nomor = nomorTiket(modul, satker.kode, tahun, n)
+    tx.set(nomorRef, { n })
+    tx.set(tRef, {
+      modul, jenis, judul, nomor, asetIds, data, status: '1.1', posisi: 'operator', dibuatOleh: aktor.uid, dibuatNama: aktor.nama || '',
+      logTerakhir: lRef.id, createdAt: serverTimestamp(), statusSejak: serverTimestamp(), updatedAt: serverTimestamp(),
+    })
+    tx.set(lRef, { ...logDibuat(aktor), waktu: serverTimestamp() })
+    kunciRefs.forEach((r) => tx.set(r, { tiketId: tRef.id, nomor }))
+    return { id: tRef.id, nomor }
+  })
+}
+
+/** Ubah isi draf (status 1.1) oleh operator. */
+export async function ubahDrafTiket(satkerId, id, { judul, data }) {
+  await updateDoc(refTiket(satkerId, id), { judul, data, updatedAt: serverTimestamp() })
+}
+
+/**
+ * Jalankan aksi tiket (lihat AKSI_TIKET). aktor = {uid, nama, peran[]}; opsi = {catatan, analisUid, analisNama};
+ * keputusan = data keputusan koordinator (mis. nomor SK). Aset dilepas dari kunci saat tiket berakhir.
+ */
+export async function jalankanAksiTiket({ satkerId, tiket, kodeAksi, aktor, opsi = {}, keputusan = null }) {
+  const h = terapkanAksi(tiket, kodeAksi, aktor, opsi)
+  const lRef = doc(col('satker', satkerId, 'tiket', tiket.id, 'log'))
+  const b = writeBatch(db)
+  b.update(refTiket(satkerId, tiket.id), {
+    ...h.patch, ...(keputusan ? { keputusan } : {}), logTerakhir: lRef.id, statusSejak: serverTimestamp(), updatedAt: serverTimestamp(),
+  })
+  b.set(lRef, { ...h.log, waktu: serverTimestamp() })
+  if (STATUS_TIKET[h.patch.status].akhir) for (const a of tiket.asetIds || []) b.delete(doc(db, 'satker', satkerId, 'asetKunci', a))
+  await b.commit()
+  return h
+}
+
+/** Koordinator menyetujui tiket pengelolaan: konsekuensi pada aset dibukukan dulu, lalu tiket ditutup dengan SK. */
+export async function setujuiTiketPengelolaan({ satkerId, tiket, aktor, nomorSK, catatan, ref }) {
+  terapkanAksi(tiket, 'setujui', aktor, { catatan }) // validasi sebelum membukukan apa pun
+  await konsekuensiPersetujuan({ satkerId, usulan: { ...tiket.data, jenis: tiket.jenis, asetIds: tiket.asetIds, id: tiket.id }, nomorSK, uid: aktor.uid, ref, sumber: { tiketId: tiket.id } })
+  return jalankanAksiTiket({ satkerId, tiket, kodeAksi: 'setujui', aktor, opsi: { catatan }, keputusan: { nomorSK, tanggal: new Date().toISOString().slice(0, 10) } })
+}
+
+/** Dosen menunjuk KPB/Supervisor satker (kosong = semua anggota boleh bertindak sebagai KPB). */
+export async function aturKpb(satkerId, kpbUids) {
+  await updateDoc(doc(db, 'satker', satkerId), { kpbUids })
+}
+
+/** Dosen menugaskan mahasiswa sebagai Analis KPKNL untuk satker tertentu (satkerTugas kosong = cabut). */
+export async function simpanPenugasan(kelasId, uid, { nama, satkerTugas }) {
+  const r = doc(db, 'kelas', kelasId, 'penugasan', uid)
+  if (!satkerTugas.length) await deleteDoc(r)
+  else await setDoc(r, { nama: nama || '', peran: ['analis_kpknl'], satkerTugas, updatedAt: serverTimestamp() })
 }

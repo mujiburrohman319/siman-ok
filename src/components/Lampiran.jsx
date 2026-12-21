@@ -11,9 +11,10 @@ import { Button } from './ui.jsx'
 import { useKonfirmasi, useToast } from './umpan.jsx'
 
 /** Daftar + unggah lampiran untuk satu aset atau transaksi. induk = {tipe: 'aset'|'transaksi', id} */
-export default function Lampiran({ induk, bolehUnggah = true, judul }) {
+export default function Lampiran({ induk, bolehUnggah = true, judul, satkerIdOverride }) {
   const { user, isStaff } = useAuth()
-  const { satkerId } = useSatker()
+  const aktif = useSatker()
+  const satkerId = satkerIdOverride || aktif.satkerId
   const toast = useToast()
   const konfirmasi = useKonfirmasi()
   const input = useRef(null)
@@ -61,7 +62,7 @@ export default function Lampiran({ induk, bolehUnggah = true, judul }) {
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Paperclip size={15} /> {judul || (induk.tipe === 'aset' ? 'Foto & dokumen aset' : 'Dokumen sumber')} ({data.length})</h4>
+        <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Paperclip size={15} /> {judul || (induk.tipe === 'aset' ? 'Foto & dokumen aset' : induk.tipe === 'tiket' ? 'Dokumen tiket' : 'Dokumen sumber')} ({data.length})</h4>
         {bolehUnggah && (
           <>
             <input ref={input} type="file" multiple accept={Object.keys(TIPE_DIIZINKAN).join(',')} className="hidden" onChange={pilih} />
@@ -93,7 +94,7 @@ export default function Lampiran({ induk, bolehUnggah = true, judul }) {
           Belum ada lampiran. {bolehUnggah && 'JPG, PNG, WEBP, atau PDF, maks. 2 MB; foto dikompres otomatis.'}
         </p>
       )}
-      {induk.tipe === 'transaksi' && bolehUnggah && <p className="mt-1.5 text-xs text-slate-400">Lampiran transaksi tidak dapat dihapus karena bagian dari jejak audit.</p>}
+      {induk.tipe !== 'aset' && bolehUnggah && <p className="mt-1.5 text-xs text-slate-400">Dokumen ini tidak dapat dihapus karena bagian dari jejak audit.</p>}
     </div>
   )
 }

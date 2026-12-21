@@ -18,6 +18,26 @@ service cloud.firestore {
     function isStaff() { return signedIn() && (dosenAwal() || me().role in ['pengelola', 'admin']); }
     function satkerDoc(s) { return get(/databases/$(database)/documents/satker/$(s)).data; }
     function isMember(s) { return signedIn() && request.auth.uid in satkerDoc(s).anggota; }
+    // KPB/Supervisor satker: anggota yang ditunjuk di kpbUids; bila belum ada yang ditunjuk, semua anggota.
+    function isKpb(s) {
+      let d = satkerDoc(s);
+      return signedIn() && request.auth.uid in d.anggota
+        && (d.get('kpbUids', []).size() == 0 || request.auth.uid in d.get('kpbUids', []));
+    }
+    // Analis KPKNL: mahasiswa yang ditugaskan dosen untuk satker ini (kelas/{k}/penugasan/{uid}).
+    function penugasanPath(s) { return /databases/$(database)/documents/kelas/$(satkerDoc(s).kelasId)/penugasan/$(request.auth.uid); }
+    function isAnalis(s) {
+      return signedIn() && exists(penugasanPath(s))
+        && 'analis_kpknl' in get(penugasanPath(s)).data.get('peran', [])
+        && s in get(penugasanPath(s)).data.get('satkerTugas', []);
+    }
+    // Tabel transisi tiket "dari>ke:peran". WAJIB sama dengan AKSI_TIKET di src/lib/tiket.js (dijaga tests/tiket.test.js).
+    function TRANSISI_TIKET() {
+      return ['1.1>1.2:operator', '1.1>9.3:operator', '1.2>1.1:kpb', '1.2>2.1:kpb', '2.1>1.1:koordinator',
+        '2.1>2.2:koordinator', '2.2>1.1:analis', '2.2>2.3:analis', '2.3>2.2:koordinator', '2.3>9.1:koordinator',
+        '2.3>9.2:koordinator'];
+    }
+    function STATUS_AKHIR_TIKET() { return ['9.1', '9.2', '9.3']; }
     function isApip(s) { return signedIn() && request.auth.uid in satkerDoc(s).get('apipUids', []); }
     function berubah() { return request.resource.data.diff(resource.data).affectedKeys(); }
     function trxPath(s, t) { return /databases/$(database)/documents/satker/$(s)/transaksi/$(t); }
@@ -81,13 +101,89 @@ service cloud.firestore {
     // Antrean lintas satker untuk dosen (collection group query di menu Penelaahan)
     match /{path=**}/rkbmn/{id} { allow read: if isStaff(); }
     match /{path=**}/usulan/{id} { allow read: if isStaff(); }
+    // Antrean tiket lintas satker: koordinator (dosen) semua; analis hanya tiket yang didisposisikan kepadanya.
+    match /{path=**}/tiket/{id} {
+      allow read: if isStaff() || (signedIn() && resource.data.get('analisUid', '') == request.auth.uid);
+    }
+
+    match /{path=**}/penugasan/{uid} { allow read: if isStaff(); }
+    // Penugasan peran per kelas (analis KPKNL beserta satker yang ditanganinya); hanya dosen yang menulis.
+    match /kelas/{k}/penugasan/{uid} {
+      allow read: if isStaff() || (signedIn() && request.auth.uid == uid);
+      allow write: if isStaff();
+    }
 
     match /satker/{s} {
-      allow read: if isStaff() || (signedIn() && request.auth.uid in resource.data.anggota);
+      allow read: if isStaff() || (signedIn() && request.auth.uid in resource.data.anggota) || isAnalis(s);
       allow write: if isStaff();
 
-      match /aset/{id} {
+      // Tiket ala SIMAN: status hanya berpindah menurut TRANSISI_TIKET() oleh peran yang memegang tiket,
+      // dan setiap perpindahan (juga pembuatan) wajib membuat satu log baru dalam batch yang sama.
+      match /tiket/{id} {
+        function tiketPath() { return /databases/$(database)/documents/satker/$(s)/tiket/$(id); }
+        function logPath(l) { return /databases/$(database)/documents/satker/$(s)/tiket/$(id)/log/$(l); }
+        function logBaru() {
+          let L = request.resource.data.get('logTerakhir', null);
+          return L is string && !exists(logPath(L))
+            && getAfter(logPath(L)).data.ke == request.resource.data.status
+            && getAfter(logPath(L)).data.uid == request.auth.uid;
+        }
+        function transisi(peran) { return (resource.data.status + '>' + request.resource.data.status + ':' + peran) in TRANSISI_TIKET(); }
+        function bolehTransisi() {
+          return (transisi('operator') && isMember(s))
+            || (transisi('kpb') && isKpb(s))
+            || (transisi('analis') && resource.data.get('analisUid', '') == request.auth.uid && isAnalis(s))
+            || (transisi('koordinator') && isStaff());
+        }
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
+        allow create: if isMember(s)
+          && request.resource.data.status == '1.1' && request.resource.data.posisi == 'operator'
+          && request.resource.data.dibuatOleh == request.auth.uid
+          && !('analisUid' in request.resource.data) && !('keputusan' in request.resource.data)
+          && logBaru();
+        allow update: if (request.resource.data.status != resource.data.status
+            && bolehTransisi() && logBaru()
+            && berubah().hasOnly(['status', 'posisi', 'logTerakhir', 'statusSejak', 'analisUid', 'analisNama', 'keputusan', 'updatedAt'])
+            && (!berubah().hasAny(['analisUid', 'analisNama', 'keputusan']) || transisi('koordinator'))
+            && request.resource.data.statusSejak == request.time)
+          || (request.resource.data.status == resource.data.status && resource.data.status == '1.1' && isMember(s)
+            && berubah().hasOnly(['judul', 'data', 'updatedAt']));
+        allow delete: if false;
+
+        match /log/{l} {
+          allow read: if isStaff() || isMember(s) || isAnalis(s);
+          allow create: if signedIn()
+            && getAfter(tiketPath()).data.logTerakhir == l
+            && request.resource.data.ke == getAfter(tiketPath()).data.status
+            && request.resource.data.dari == (exists(tiketPath()) ? get(tiketPath()).data.status : null)
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.waktu == request.time
+            && (request.resource.data.catatan.size() > 0 || (request.resource.data.aksi == 'buat' && !exists(tiketPath())));
+          allow update, delete: if false;
+        }
+      }
+
+      // Nomor urut tiket per modul per tahun: hanya naik satu.
+      match /penomoran/{key} {
         allow read: if isStaff() || isMember(s);
+        allow create: if (isStaff() || isMember(s)) && request.resource.data.n == 1;
+        allow update: if (isStaff() || isMember(s)) && request.resource.data.n == resource.data.n + 1;
+      }
+
+      // Aset terkunci: aset di tiket aktif tidak dapat dimasukkan ke tiket lain; dilepas saat tiket berakhir.
+      match /asetKunci/{asetId} {
+        function tiketDari(t) { return /databases/$(database)/documents/satker/$(s)/tiket/$(t); }
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
+        allow create: if isMember(s)
+          && asetId in getAfter(tiketDari(request.resource.data.tiketId)).data.asetIds
+          && getAfter(tiketDari(request.resource.data.tiketId)).data.status == '1.1';
+        allow delete: if (isStaff() || isMember(s))
+          && getAfter(tiketDari(resource.data.tiketId)).data.status in STATUS_AKHIR_TIKET();
+        allow update: if false;
+      }
+
+      match /aset/{id} {
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
         allow create: if (isStaff() || isMember(s)) && lewatTransaksi(s, id);
         allow update: if (isStaff() || isMember(s))
           && (!berubah().hasAny(FIELD_TRANSAKSI()) || lewatTransaksi(s, id));
@@ -96,7 +192,7 @@ service cloud.firestore {
 
       // Jejak audit: transaksi tidak boleh diubah/dihapus. Koreksi = transaksi baru.
       match /transaksi/{id} {
-        allow read: if isStaff() || isMember(s);
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
         // Setiap transaksi wajib dibukukan bersama perubahan asetnya (tidak ada transaksi lepas).
         allow create: if (isStaff() || isMember(s))
           && request.resource.data.dibuatOleh == request.auth.uid
@@ -178,18 +274,19 @@ service cloud.firestore {
       // (bagian jejak audit); foto/dokumen aset dapat dihapus pengunggahnya atau dosen.
       match /lampiran/{id} {
         function bolehHapus(d) { return isStaff() || (d.dibuatOleh == request.auth.uid && d.induk.tipe == 'aset'); }
-        allow read: if isStaff() || isMember(s);
-        allow create: if (isStaff() || isMember(s))
+        allow read: if isStaff() || isMember(s) || isAnalis(s);
+        // Dokumen tiket (permohonan, analisis) dapat diunggah satker maupun analis KPKNL yang ditugaskan.
+        allow create: if (isStaff() || isMember(s) || (isAnalis(s) && request.resource.data.induk.tipe == 'tiket'))
           && request.resource.data.dibuatOleh == request.auth.uid
-          && request.resource.data.induk.tipe in ['aset', 'transaksi']
+          && request.resource.data.induk.tipe in ['aset', 'transaksi', 'tiket']
           && request.resource.data.tipe in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
           && request.resource.data.ukuran <= 2097152
           && request.resource.data.jumlahPotong >= 1 && request.resource.data.jumlahPotong <= 3;
         allow update: if false;
         allow delete: if bolehHapus(resource.data);
         match /potong/{i} {
-          allow read: if isStaff() || isMember(s);
-          allow create: if (isStaff() || isMember(s))
+          allow read: if isStaff() || isMember(s) || isAnalis(s);
+          allow create: if (isStaff() || isMember(s) || isAnalis(s))
             && request.resource.data.data is string && request.resource.data.data.size() <= 950000
             && int(i) < getAfter(/databases/$(database)/documents/satker/$(s)/lampiran/$(id)).data.jumlahPotong
             && getAfter(/databases/$(database)/documents/satker/$(s)/lampiran/$(id)).data.dibuatOleh == request.auth.uid

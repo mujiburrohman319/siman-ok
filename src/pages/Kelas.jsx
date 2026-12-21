@@ -5,7 +5,7 @@ import { db } from '../lib/firebase.js'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useCollection } from '../lib/hooks.js'
-import { buatKelas, buatSatker, cariUserByEmail, isiDataContoh, tambahAnggota } from '../lib/db.js'
+import { aturKpb, buatKelas, buatSatker, cariUserByEmail, isiDataContoh, tambahAnggota } from '../lib/db.js'
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, Table, Td } from '../components/ui.jsx'
 
 export default function Kelas() {
@@ -107,10 +107,19 @@ function BarisSatker({ s, anggota }) {
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {anggota.length ? anggota.map((u) => (
-          <Badge key={u.id} tone={s.apipUids?.includes(u.id) ? 'amber' : 'slate'}>{u.nama} ({u.nim}){s.apipUids?.includes(u.id) ? ' · APIP' : ''}</Badge>
-        )) : <span className="text-xs text-slate-500">Belum ada anggota.</span>}
+        {anggota.length ? anggota.map((u) => {
+          const kpb = (s.kpbUids || []).includes(u.id)
+          return (
+            <button key={u.id} type="button" title={kpb ? 'Klik untuk mencabut peran KPB' : 'Klik untuk menunjuk sebagai KPB'} onClick={async () => {
+              await aturKpb(s.id, kpb ? (s.kpbUids || []).filter((x) => x !== u.id) : [...(s.kpbUids || []), u.id])
+              setPesan({ tone: 'teal', teks: `${u.nama} ${kpb ? 'tidak lagi' : 'sekarang'} berperan sebagai KPB.` })
+            }}>
+              <Badge tone={kpb ? 'teal' : s.apipUids?.includes(u.id) ? 'amber' : 'slate'}>{u.nama} ({u.nim}){kpb ? ' · KPB' : ''}{s.apipUids?.includes(u.id) ? ' · APIP' : ''}</Badge>
+            </button>
+          )
+        }) : <span className="text-xs text-slate-500">Belum ada anggota.</span>}
       </div>
+      {anggota.length > 0 && <p className="mt-1.5 text-xs text-slate-400">{(s.kpbUids || []).length ? 'Hanya KPB yang dapat mengajukan tiket ke KPKNL.' : 'Belum ada KPB ditunjuk: semua anggota dapat bertindak sebagai KPB. Klik nama untuk menunjuk.'}</p>}
       <form onSubmit={tambah} className="mt-3 flex flex-wrap items-center gap-2">
         <Input type="email" required placeholder="email mahasiswa" value={email} onChange={(e) => setEmail(e.target.value)} className="w-64" />
         <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={apip} onChange={(e) => setApip(e.target.checked)} /> Peran APIP</label>
