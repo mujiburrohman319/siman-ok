@@ -14,6 +14,7 @@ import TiketDetail, { BadgeStatusTiket } from '../components/TiketDetail.jsx'
 import { BadgeStatusRKBMN, JejakVerifikasi, PanelPenelitian, PanelVerifikasi, RingkasBaris, TahapanRKBMN } from '../components/RKBMNBerjenjang.jsx'
 import { JENIS_RKBMN, rekapKolektif, terapkanRekomendasi } from '../lib/perencanaan.js'
 import { unduhHasilPenelaahan } from '../lib/cetakHP.js'
+import { catatGalatKueri } from '../lib/galatKueri.js'
 
 /** Antrean lintas satker: dokumen berstatus tertentu di sub-koleksi semua satker. */
 function useAntrean(koleksi, status, field = 'status') {
@@ -23,7 +24,7 @@ function useAntrean(koleksi, status, field = 'status') {
       onSnapshot(
         query(collectionGroup(db, koleksi), Array.isArray(status) ? where(field, 'in', status) : where(field, '==', status)),
         (s) => setData(s.docs.map((d) => ({ id: d.id, satkerId: d.ref.parent.parent.id, ...d.data() }))),
-        () => setData([]),
+        (e) => { setData([]); catatGalatKueri(`Antrean ${koleksi} ${field}`, e) },
       ),
     [koleksi, String(status), field],
   )

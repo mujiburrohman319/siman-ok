@@ -7,6 +7,7 @@ import firebase from 'firebase/compat/app'
 import 'firebase/compat/firestore'
 const FieldValue = firebase.firestore.FieldValue
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
+import { DAFTAR_CEK } from '../../src/lib/kesiapan.js'
 
 setLogLevel('silent') // penolakan yang diharapkan tidak perlu dicetak
 let env
@@ -752,5 +753,25 @@ describe('R5c: inventarisasi payung, konsolidasi wasdal berjenjang', () => {
     await assertSucceeds(dosen().doc(`${K}/pw1-kanwil`).set({ periodeId: 'pw1', tingkat: 'kanwil', uid: 'dosen' }))
     await assertSucceeds(dosen().doc(`${K}/pw1-direktorat`).set({ periodeId: 'pw1', tingkat: 'direktorat', uid: 'dosen' }))
     await assertFails(dosen().doc(`${K}/pw1-direktorat`).update({ catatan: 'x' }))
+  })
+})
+
+describe('Cek kesiapan: kueri daftar cek lolos rules terbaru', () => {
+  test('dosen menjalankan semua kueri DAFTAR_CEK tanpa ditolak', async () => {
+    const db = dosen()
+    for (const c of DAFTAR_CEK) {
+      let q
+      if (c.tipe === 'doc') q = db.doc(c.path({ kelasId: 'k1' }).join('/'))
+      else {
+        q = c.tipe === 'group' ? db.collectionGroup(c.koleksi) : db.collection(c.path({ kelasId: 'k1' }).join('/'))
+        if (c.filter) q = q.where(...c.filter)
+        q = q.limit(1)
+      }
+      await assertSucceeds(q.get()).catch((e) => { throw new Error(`${c.id}: ${e.message}`) })
+    }
+  })
+  test('mahasiswa: kueri analis atas uid sendiri lolos, uid orang lain ditolak', async () => {
+    await assertSucceeds(mhs1().collectionGroup('tiket').where('analisUid', '==', 'mhs1').get())
+    await assertFails(mhs1().collectionGroup('tiket').where('analisUid', '==', 'mhs2').get())
   })
 })

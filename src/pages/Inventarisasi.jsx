@@ -1,3 +1,4 @@
+import { catatGalatKueri } from '../lib/galatKueri.js'
 import { useEffect, useMemo, useState } from 'react'
 import { collectionGroup, onSnapshot, orderBy, query, where } from 'firebase/firestore'
 import { Plus, Trash2, Users } from 'lucide-react'
@@ -261,7 +262,7 @@ function DetailPayung({ kelasId, p, satkerList, kelas }) {
   const konfirmasi = useKonfirmasi()
   const [sesi, setSesi] = useState([])
   useEffect(() => onSnapshot(query(collectionGroup(db, 'inventarisasi'), where('payungId', '==', p.id)),
-    (snap) => setSesi(snap.docs.map((d) => ({ id: d.id, satkerId: d.ref.parent.parent.id, ...d.data() }))), () => setSesi([])), [p.id])
+    (snap) => setSesi(snap.docs.map((d) => ({ id: d.id, satkerId: d.ref.parent.parent.id, ...d.data() }))), (e) => { setSesi([]); catatGalatKueri('Lembar kerja inventarisasi payung', e) }), [p.id])
   const rk = useMemo(() => rekapPayung(p, sesi), [p, sesi])
   const [lap, setLap] = useState({ nomor: p.laporan?.nomor || '', tanggal: p.laporan?.tanggal || new Date().toISOString().slice(0, 10), catatan: p.laporan?.catatan || '' })
   const nama = (id) => { const s = satkerList.find((x) => x.id === id); return s ? `${s.kode} · ${s.nama}` : id }

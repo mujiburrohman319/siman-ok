@@ -56,6 +56,7 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/perencanaan.js` | Perencanaan lanjutan: jenis RKBMN + RP3BMN (penggunaan, pemanfaatan, pemindahtanganan, penghapusan) dan syarat objeknya, alur berjenjang (`AKSI_RKBMN`; `TRANSISI_RKBMN()` di rules wajib sama, dijaga `tests/perencanaan.test.js`), penelitian KPKNL, rekap kolektif, baris Hasil Penelaahan, SBSK eksisting, cek usulan terhadap RP3BMN. |
 | `src/lib/inventarisasiPayung.js` | Inventarisasi payung tingkat Pengguna Barang: nomor `INV-`, syarat turunkan (ST, tim + ketua, satker, jadwal), sesi turunan per satker, rekap per tingkat + ketepatan, syarat tutup (laporan). |
 | `src/lib/dasbor.js` | Dashboard per fungsi (penatausahaan, pengamanan, pemeliharaan, pemanfaatan, pemindahtanganan & penghapusan) + rekapitulasi per tingkat (`INDIKATOR_REKAP`, `rekapTingkat`). UI: `src/components/DasborFungsi.jsx`. |
+| `src/lib/kesiapan.js`, `src/pages/Kesiapan.jsx` | Cek kesiapan proyek sungguhan (dosen): konfigurasi, probe rules, indeks collection group (`DAFTAR_CEK`, `klasifikasiGalat` → tautan Buat indeks). `src/lib/galatKueri.js` mencatat kueri realtime yang gagal (banner dosen). Kueri collection group baru → tambah ke `DAFTAR_CEK` + `firestore.indexes.json` (dijaga `tests/kesiapan.test.js`). Panduan: `docs/UJI-COBA.md`. |
 | `src/lib/cetakHP.js` | Cetak Hasil Penelaahan (PDF) per satker atau kolektif. |
 | `src/components/RKBMNBerjenjang.jsx` | Tahapan, jejak verifikasi, panel verifikasi Eselon I/Pengguna Barang, kertas kerja penelitian analis, antrean verifikator di Tugas Saya. |
 | `src/pages/Optimalisasi.jsx` | Menu Idle, Evaluasi & Asuransi (tiga tab). |
@@ -209,7 +210,7 @@ Selesai (R1 + sebagian R2):
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
-1. Uji coba di proyek Firebase sungguhan (deploy rules + indeks), lalu uji kelas kecil.
+1. Uji coba di proyek Firebase sungguhan: jalankan menu **Cek kesiapan**, lalu skenario kelas kecil di `docs/UJI-COBA.md`.
 2. Upgrade `react-router-dom` (peringatan `npm audit`) dan bendera masa depan v7.
 3. Wasdal tambahan: opname persediaan semesteran, persediaan usang; temuan dari hasil rekonsiliasi.
 4. Skenario: langkah persediaan (transaksi BMN & tiket usulan sudah dinilai otomatis); salin skenario antar kelas.
