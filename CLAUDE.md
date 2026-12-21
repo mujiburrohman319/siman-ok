@@ -37,7 +37,8 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | Path | Isi |
 | --- | --- |
 | `src/lib/bmn.js` | **Logika domain murni** (tanpa Firebase): jenis transaksi, kapitalisasi, penyusutan, LBKP, aturan RKBMN, aksi persetujuan usulan. Semua aturan bisnis baru masuk ke sini dan diuji di `tests/`. |
-| `src/lib/wasdal.js` | Temuan wasdal otomatis (14 jenis, = "Pemantauan oleh Sistem") + skor kepatuhan; ringkasan Neraca BMN (Buku Barang vs Daftar Barang). |
+| `src/lib/wasdal.js` | Temuan wasdal otomatis (14 jenis aset tetap + 5 jenis persediaan/rekonsiliasi, = "Pemantauan oleh Sistem") + skor kepatuhan; ringkasan Neraca BMN (Buku Barang vs Daftar Barang). |
+| `src/lib/wasdalPersediaan.js` | Temuan persediaan & rekonsiliasi (`temuanPersediaan`, digabung ke `temuanWasdal` bila datanya diberikan): opname semesteran (`statusOpnameSemester`, jendela bulan terakhir semester + 31 hari), persediaan berpotensi usang (`persediaanUsang`, `ref.batasUsangHari`), mutasi usang tanpa BA, selisih rekonsiliasi SIMAK–SAKTI tanpa penjelasan, BAR belum final (`periodeRekonsiliasi`). Tanpa `asetIds` (tidak masuk baris laporan wasdal per aset). |
 | `src/lib/penilaian.js` | Pencocokan jawaban skenario dengan kunci, skor per kriteria/rubrik Sub-CPMK, nilai huruf, templat skenario. |
 | `src/lib/persediaan.js` | Mutasi persediaan FIFO, opname (selisih), LBKP persediaan. |
 | `src/lib/rekonsiliasi.js` | Rekonsiliasi SIMAK-BMN vs SAKTI per akun & per nomor SP2D. |
@@ -86,7 +87,7 @@ kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
   konsolidasiWasdal/{id} periodeId, tingkat eselon1|pengguna_barang|kanwil|direktorat, uid, nama, satkerIds[], rekap{}, catatan, dikirimPada
                        (id = periode-tingkat, eselon1: periode-eselon1-uid; sekali kirim; eselon1 oleh mahasiswa ditugaskan atas satker binaannya)
 referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[{id,jenis,dasar,standar,satuan,kodeAwalan,ukur}],
-                       tahunAnggaran, kewenangan[]|null, tenggatStatus{status: jam}|null
+                       tahunAnggaran, kewenangan[]|null, tenggatStatus{status: jam}|null, batasUsangHari
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
 skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
   kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}
@@ -128,7 +129,8 @@ satker/{id}            kode, nama, kelasId, anggota[uid], apipUids[uid], kpbUids
                        batas, tim[], nomorST (tidak dapat diubah/dihapus satker)
   pnbp/{id}            sumber, nilai, nomorSK, kodeBilling, ntpn, tiketId
   persediaan/{id}      kode, nama, satuan, saldoQty, lapisan[{tanggal,qty,harga}] (FIFO), tglTerakhir, mutasiTerakhir
-  mutasiPersediaan/{id} jenis, arah masuk|keluar, tanggal, barangId, qty, nilai, rincian[] FIFO, dokumen, dibuatOleh  (tidak dapat diubah)
+  mutasiPersediaan/{id} jenis, arah masuk|keluar, tanggal, barangId, qty, nilai, rincian[] FIFO, dokumen, dibuatOleh, sumber{opname}  (tidak dapat diubah)
+  opnamePersediaan/{id} tanggal, nomorBA, hasil{barangId:{buku,fisik}}, jumlahBarang, jumlahSelisih, dibuatOleh  (bukti opname, juga tanpa selisih; tidak dapat diubah)
   sakti/{id}           tanggal, akunBelanja, akun, uraian, nilai, nomorSP2D   (diisi dosen)
   rekonsiliasi/{periode} penjelasan{akun: teks}, status draft|final, ringkasan[]
   lampiran/{id}        induk{tipe aset|transaksi|tiket, id}, jenisDokumen, nama, tipe (tiket: PDF saja), ukuran ≤2 MB, jumlahPotong, dibuatOleh
@@ -210,6 +212,8 @@ Selesai (R1 + sebagian R2):
 - Sisa PRD: tenggat per status tiket (penanda di Tugas Saya, detail, Usulan, Telaah; dapat diubah di Referensi), koordinator
   menarik tiket dari analis (2.2→2.1, analis dilepas) atau mengambil alih analisis (2.2→2.3); tiket di analis yang lewat tenggat
   muncul di Tugas Saya dosen; label Formulir PL/PB (latihan) pada ekspor wasdal.
+- Wasdal persediaan: opname semesteran (catatan opname tanpa selisih + riwayat), persediaan berpotensi usang, mutasi usang tanpa BA,
+  temuan dari hasil rekonsiliasi (selisih tanpa penjelasan, BAR belum final); label Persediaan/Rekonsiliasi di daftar temuan.
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
@@ -217,9 +221,8 @@ Backlog (urutan disarankan):
    `docs/UJI-COBA.md` bagian E). Berikutnya uji kelas kecil dengan mahasiswa sungguhan. Di `npm run dev`, listener yang gagal (indeks belum ada)
    dapat membuat Firestore SDK 11 macet (StrictMode) — produksi tidak terdampak; pertimbangkan upgrade SDK.
 2. Upgrade `react-router-dom` (peringatan `npm audit`) dan bendera masa depan v7.
-3. Wasdal tambahan: opname persediaan semesteran, persediaan usang; temuan dari hasil rekonsiliasi.
-4. Skenario: langkah persediaan (transaksi BMN & tiket usulan sudah dinilai otomatis); salin skenario antar kelas.
-5. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
+3. Skenario: langkah persediaan (transaksi BMN & tiket usulan sudah dinilai otomatis); salin skenario antar kelas.
+4. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
 
 ## Penyederhanaan yang disengaja
 
@@ -239,5 +242,7 @@ Backlog (urutan disarankan):
   penelitian bersifat latihan. RP3BMN tidak memblokir usulan pengelolaan, hanya memberi peringatan.
 - Korwil digabung ke Eselon I; Kantor Wilayah dan Direktorat (sisi Pengelola) diperankan dosen. Indikator dashboard & skor pengamanan
   bersifat latihan (`dasbor.js`). Inventarisasi payung memakai satu tim untuk semua satker.
+- Wasdal persediaan: jendela opname semesteran (bulan terakhir semester s.d. 31 hari sesudahnya) dan batas usang 365 hari bersifat latihan;
+  temuan rekonsiliasi dihitung ulang dari data SAKTI per semester, bukan dari ringkasan BAR yang tersimpan.
 - Tenggat per status tiket (jam) dan kode formulir PL/PB bersifat latihan, bukan ketentuan atau nomor formulir resmi.
 - Tarif premi asuransi, bobot scorecard evaluasi (40/30/30) dan ambang kategori kinerja bersifat latihan (`asuransi.js`, `evaluasi.js`).

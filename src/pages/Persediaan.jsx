@@ -3,9 +3,10 @@ import { ClipboardCheck, Package, PackagePlus, Plus } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'
 import { useCollection } from '../lib/hooks.js'
-import { buatBarangPersediaan, catatMutasiPersediaan, isiPersediaanContoh } from '../lib/db.js'
+import { buatBarangPersediaan, catatMutasiPersediaan, catatOpnamePersediaan, isiPersediaanContoh } from '../lib/db.js'
 import { JENIS_MUTASI, kartuPersediaan, lbkpPersediaan, nilaiBarang, nilaiPersediaan, selisihOpname } from '../lib/persediaan.js'
 import { DOKUMEN_SUMBER, rupiah, tanggalID } from '../lib/bmn.js'
+import { statusOpnameSemester } from '../lib/wasdalPersediaan.js'
 import { KODE_PERSEDIAAN, cariKodePersediaan } from '../data/persediaan.js'
 import PerluSatker from '../components/PerluSatker.jsx'
 import { Alert, Badge, Button, Card, Field, Input, Kosong, Modal, PageHeader, Paging, Select, Stat, Table, Tabs, Td, TombolEkspor, usePaging } from '../components/ui.jsx'
@@ -216,7 +217,9 @@ function Opname() {
   const { user } = useAuth()
   const toast = useToast()
   const konfirmasi = useKonfirmasi()
-  const { barang } = usePersediaan()
+  const { barang, mutasi } = usePersediaan()
+  const riwayat = useCollection(satkerId ? ['satker', satkerId, 'opnamePersediaan'] : null).data
+  const status = useMemo(() => statusOpnameSemester({ barang, mutasi, opname: riwayat }), [barang, mutasi, riwayat])
   const [fisik, setFisik] = useState({})
   const [tanggal, setTanggal] = useState(hariIni())
   const [nomorBA, setNomorBA] = useState('')
@@ -228,12 +231,15 @@ function Opname() {
     if (!nomorBA) return toast.galat('Isi nomor Berita Acara Opname.')
     let sel
     try { sel = selisihOpname(urut, fisik, { tanggal, dokumen: { jenis: 'Berita Acara Inventarisasi', nomor: nomorBA } }) } catch (e) { return toast.galat(e) }
-    if (!sel.length) return toast.info('Tidak ada selisih antara saldo buku dan hasil hitung fisik.')
-    if (!(await konfirmasi({ judul: 'Bukukan hasil opname?', pesan: <>Akan dibukukan <b>{sel.length} mutasi selisih</b> (lebih/kurang) dengan dasar BA {nomorBA}.</>, ya: 'Bukukan selisih' }))) return
+    const pesan = sel.length
+      ? <>Akan dibukukan <b>{sel.length} mutasi selisih</b> (lebih/kurang) dengan dasar BA {nomorBA}. Pelaksanaan opname dicatat sebagai bukti opname semesteran.</>
+      : <>Hasil hitung fisik <b>sama dengan saldo buku</b>. Pelaksanaan opname (BA {nomorBA}) dicatat sebagai bukti opname semesteran tanpa mutasi selisih.</>
+    if (!(await konfirmasi({ judul: 'Bukukan hasil opname?', pesan, ya: sel.length ? 'Bukukan selisih' : 'Catat opname' }))) return
     setProses(true)
     try {
       for (const x of sel) await catatMutasiPersediaan({ satkerId, barangId: x.barangId, uid: user.uid, input: x.input, sumber: { opname: nomorBA } })
-      toast.sukses(`${sel.length} selisih opname dibukukan.`)
+      await catatOpnamePersediaan({ satkerId, uid: user.uid, tanggal, nomorBA, hasil: Object.fromEntries(terisi.map((b) => [b.id, { buku: b.saldoQty || 0, fisik: Number(fisik[b.id]) }])) })
+      toast.sukses(sel.length ? `${sel.length} selisih opname dibukukan.` : 'Opname dicatat; tidak ada selisih.')
       setFisik({})
     } catch (e) {
       toast.galat(e)
@@ -242,9 +248,18 @@ function Opname() {
     }
   }
 
+  const urutRiwayat = [...riwayat].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1))
   return (
+    <div className="space-y-5">
+    {status.wajib && (
+      <Alert tone={status.opname ? 'teal' : status.jatuhTempo ? 'rose' : 'amber'}>
+        Opname semesteran {status.semester.label}: {status.opname
+          ? <>sudah dilaksanakan {tanggalID(status.opname.tanggal)} (BA {status.opname.nomorBA}).</>
+          : <>belum ada. Lakukan opname bertanggal {tanggalID(status.jendela.mulai)} s.d. {tanggalID(status.jendela.akhir)}{status.jatuhTempo ? ' — sudah lewat, tercatat sebagai temuan wasdal.' : '.'}</>}
+      </Alert>
+    )}
     <Card icon={ClipboardCheck} title="Opname fisik persediaan" desc="Isi hasil hitung fisik; selisih terhadap saldo buku dibukukan sebagai mutasi selisih lebih/kurang."
-      actions={<><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className="w-40" aria-label="Tanggal opname" /><Input placeholder="Nomor BA opname" value={nomorBA} onChange={(e) => setNomorBA(e.target.value)} className="w-44" /><Button onClick={bukukan} disabled={proses || !terisi.length}>{proses ? 'Memproses…' : 'Bukukan selisih'}</Button></>}>
+      actions={<><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className="w-40" aria-label="Tanggal opname" /><Input placeholder="Nomor BA opname" value={nomorBA} onChange={(e) => setNomorBA(e.target.value)} className="w-44" /><Button onClick={bukukan} disabled={proses || !terisi.length}>{proses ? 'Memproses…' : 'Bukukan hasil opname'}</Button></>}>
       <Table head={['Barang', { label: 'Saldo buku', right: true }, { label: 'Hasil hitung fisik', right: true }, { label: 'Selisih', right: true }]} empty={urut.length ? null : 'Belum ada barang persediaan.'}>
         {urut.map((b) => {
           const v = fisik[b.id]
@@ -260,6 +275,14 @@ function Opname() {
         })}
       </Table>
     </Card>
+    <Card title={`Riwayat opname (${riwayat.length})`} desc="Bukti pelaksanaan opname, termasuk yang tanpa selisih. Dipakai wasdal opname semesteran.">
+      <Table head={['Tanggal', 'Nomor BA', { label: 'Barang dihitung', right: true }, { label: 'Berselisih', right: true }]} empty={urutRiwayat.length ? null : 'Belum ada opname yang dicatat.'}>
+        {urutRiwayat.map((o) => (
+          <tr key={o.id}><Td>{tanggalID(o.tanggal)}</Td><Td className="font-mono text-xs">{o.nomorBA}</Td><Td right>{angka(o.jumlahBarang)}</Td><Td right>{o.jumlahSelisih ? <Badge tone="amber">{angka(o.jumlahSelisih)}</Badge> : <Badge tone="teal">0</Badge>}</Td></tr>
+        ))}
+      </Table>
+    </Card>
+    </div>
   )
 }
 

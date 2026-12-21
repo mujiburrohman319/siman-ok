@@ -8,6 +8,7 @@ export const REFERENSI_DEFAULT = {
   batasKapitalisasi: { peralatan: 1_000_000, gedung: 25_000_000 },
   batasPemeliharaan: 100_000_000, // PMK 150/2014: BMN lain dengan nilai perolehan per unit >= Rp100 juta
   tahunAnggaran: null, // tahun pelaksanaan anggaran untuk simulasi; null = tahun berjalan
+  batasUsangHari: 365, // persediaan bersaldo tanpa pemakaian selama ini → temuan wasdal "berpotensi usang" (latihan)
   tenggatStatus: null, // jam per status tiket; null = TENGGAT_DEFAULT di src/lib/tiket.js
   // SBSK: ANGKA CONTOH untuk latihan, bukan angka regulasi. Dosen menyesuaikan di menu Referensi.
   sbsk: [

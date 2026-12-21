@@ -20,7 +20,15 @@ export function useWasdal() {
   const usulan = useCollection(['satker', satkerId, 'usulan']).data
   const inventarisasi = useCollection(['satker', satkerId, 'inventarisasi']).data
   const pnbp = useCollection(['satker', satkerId, 'pnbp']).data
-  return useMemo(() => temuanWasdal({ aset, transaksi, usulan, inventarisasi, pnbp, ref }), [aset, transaksi, usulan, inventarisasi, pnbp, ref])
+  const persediaan = useCollection(['satker', satkerId, 'persediaan']).data
+  const mutasiPersediaan = useCollection(['satker', satkerId, 'mutasiPersediaan']).data
+  const opnamePersediaan = useCollection(['satker', satkerId, 'opnamePersediaan']).data
+  const sakti = useCollection(['satker', satkerId, 'sakti']).data
+  const rekonsiliasi = useCollection(['satker', satkerId, 'rekonsiliasi']).data
+  return useMemo(
+    () => temuanWasdal({ aset, transaksi, usulan, inventarisasi, pnbp, ref, persediaan, mutasiPersediaan, opnamePersediaan, sakti, rekonsiliasi }),
+    [aset, transaksi, usulan, inventarisasi, pnbp, ref, persediaan, mutasiPersediaan, opnamePersediaan, sakti, rekonsiliasi],
+  )
 }
 
 export default function Wasdal() {
@@ -35,7 +43,7 @@ export default function Wasdal() {
     <>
       <PageHeader
         title="Pengawasan & Pengendalian"
-        desc="Pemantauan otomatis atas pembukuan, kelengkapan dokumen, penggunaan, dan penghapusan BMN satker; laporan wasdal periodik, penertiban, dan pemantauan insidentil."
+        desc="Pemantauan otomatis atas pembukuan, kelengkapan dokumen, penggunaan, dan penghapusan BMN satker, opname dan keusangan persediaan, serta hasil rekonsiliasi SIMAK–SAKTI; laporan wasdal periodik, penertiban, dan pemantauan insidentil."
       />
       <Tabs items={tabs} value={tab} onChange={setTab} />
       {tab === 'konsolidasi' ? <Konsolidasi /> : tab === 'eselon1' ? <KonsolidasiEselon1 /> : <PerluSatker>{isi[tab]}</PerluSatker>}
@@ -52,8 +60,8 @@ function Isi() {
   const ekspor = () => ({
     judul: 'Laporan Hasil Pengawasan dan Pengendalian BMN', sheet: 'Wasdal',
     subjudul: [`${satker?.kode || ''} · ${satker?.nama || ''}`, `Per ${tanggalID(new Date())} · Skor kepatuhan ${skor}`],
-    kolom: [{ label: 'No', tipe: 'angka' }, { label: 'Tingkat' }, { label: 'Temuan' }, { label: 'Uraian' }, { label: 'Rekomendasi' }, { label: 'Dasar' }, { label: 'NUP terdampak', tipe: 'angka' }],
-    baris: temuan.map((t, i) => [i + 1, TINGKAT[t.tingkat], t.judul, t.uraian, t.rekomendasi, t.dasar, t.asetIds.length]),
+    kolom: [{ label: 'No', tipe: 'angka' }, { label: 'Tingkat' }, { label: 'Kelompok' }, { label: 'Temuan' }, { label: 'Uraian' }, { label: 'Rekomendasi' }, { label: 'Dasar' }, { label: 'NUP terdampak', tipe: 'angka' }],
+    baris: temuan.map((t, i) => [i + 1, TINGKAT[t.tingkat], t.kelompok === 'persediaan' ? 'Persediaan' : t.kelompok === 'rekonsiliasi' ? 'Rekonsiliasi' : 'Aset tetap', t.judul, t.uraian, t.rekomendasi, t.dasar, t.asetIds.length]),
   })
 
   return (
@@ -97,6 +105,7 @@ function Temuan({ t, aset }) {
     <li className="rounded-xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-start gap-3">
         <Badge tone={TONE_TINGKAT[t.tingkat]}>{TINGKAT[t.tingkat]}</Badge>
+        {t.kelompok && <Badge tone="violet">{t.kelompok === 'persediaan' ? 'Persediaan' : 'Rekonsiliasi'}</Badge>}
         <div className="min-w-0 flex-1">
           <p className="font-medium text-slate-900">{t.judul}</p>
           <p className="mt-1 text-sm text-slate-600">{t.uraian}</p>

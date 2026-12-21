@@ -328,6 +328,16 @@ export async function catatMutasiPersediaan({ satkerId, barangId, input, uid, su
   })
 }
 
+/**
+ * Catat pelaksanaan opname fisik persediaan (juga bila tanpa selisih) sebagai bukti opname semesteran.
+ * hasil = {barangId: {buku, fisik}}; tidak dapat diubah/dihapus (rules).
+ */
+export async function catatOpnamePersediaan({ satkerId, uid, tanggal, nomorBA, hasil }) {
+  const jumlahSelisih = Object.values(hasil).filter((h) => h.fisik !== h.buku).length
+  const r = await addDoc(col('satker', satkerId, 'opnamePersediaan'), { tanggal, nomorBA, hasil, jumlahBarang: Object.keys(hasil).length, jumlahSelisih, dibuatOleh: uid, createdAt: serverTimestamp() })
+  return r.id
+}
+
 /** Barang persediaan contoh dengan saldo awal, agar latihan opname dan pemakaian langsung dapat dikerjakan. */
 export async function isiPersediaanContoh(satkerId, uid) {
   const tahun = new Date().getFullYear() - 1
