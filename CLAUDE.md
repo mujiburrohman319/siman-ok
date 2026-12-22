@@ -39,7 +39,7 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 | `src/lib/bmn.js` | **Logika domain murni** (tanpa Firebase): jenis transaksi, kapitalisasi, penyusutan, LBKP, aturan RKBMN, aksi persetujuan usulan. Semua aturan bisnis baru masuk ke sini dan diuji di `tests/`. |
 | `src/lib/wasdal.js` | Temuan wasdal otomatis (14 jenis aset tetap + 5 jenis persediaan/rekonsiliasi, = "Pemantauan oleh Sistem") + skor kepatuhan; ringkasan Neraca BMN (Buku Barang vs Daftar Barang). |
 | `src/lib/wasdalPersediaan.js` | Temuan persediaan & rekonsiliasi (`temuanPersediaan`, digabung ke `temuanWasdal` bila datanya diberikan): opname semesteran (`statusOpnameSemester`, jendela bulan terakhir semester + 31 hari), persediaan berpotensi usang (`persediaanUsang`, `ref.batasUsangHari`), mutasi usang tanpa BA, selisih rekonsiliasi SIMAK–SAKTI tanpa penjelasan, BAR belum final (`periodeRekonsiliasi`). Tanpa `asetIds` (tidak masuk baris laporan wasdal per aset). |
-| `src/lib/penilaian.js` | Pencocokan jawaban skenario dengan kunci (transaksi BMN, mutasi persediaan — nilai keluar diuji FIFO —, tiket), skor per kriteria/rubrik Sub-CPMK, nilai huruf, templat skenario mutasi BMN (`templatSkenario`) dan persediaan (`templatSkenarioPersediaan`). |
+| `src/lib/penilaian.js` | Pencocokan jawaban skenario dengan kunci (transaksi BMN, mutasi persediaan — nilai keluar diuji FIFO —, tiket), skor per kriteria/rubrik Sub-CPMK, nilai huruf, templat skenario mutasi BMN (`templatSkenario`) dan persediaan (`templatSkenarioPersediaan`), salin skenario antar kelas (`salinSkenario`, geser tahun opsional). |
 | `src/lib/persediaan.js` | Mutasi persediaan FIFO, opname (selisih), LBKP persediaan. |
 | `src/lib/rekonsiliasi.js` | Rekonsiliasi SIMAK-BMN vs SAKTI per akun & per nomor SP2D. |
 | `src/lib/kodefikasi.js` | Parser CSV kodefikasi (impor dosen). Daftar aktif dipasang di `src/data/kodeBarang.js` (`setKodefikasi`). |
@@ -89,7 +89,7 @@ kelas/{id}             nama, mk, tahunAkademik, semester, dosenUid
 referensi/config       batasKapitalisasi{peralatan,gedung}, batasPemeliharaan, sbsk[{id,jenis,dasar,standar,satuan,kodeAwalan,ukur}],
                        tahunAnggaran, kewenangan[]|null, tenggatStatus{status: jam}|null, batasUsangHari
 referensi/kodefikasi   jumlah, jumlahBagian, sumber   (+ referensi/kodefikasi_{i}: daftar[] ≤2.500 kode)
-skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[]
+skenario/{id}          kelasId, judul, petunjuk, batas, status draft|terbit|ditutup, rubrik[], langkah[], disalinDari
   kunci/jawaban        langkah{langkahId: {jenis, tanggal, nomorDokumen, kodeBarang|target, nilai, kondisiBaru}
                        | {tipe:'tiket', jenisUsulan, target, batas} | {tipe:'persediaan', jenis, tanggal, kodeBarang, qty, nilai, nomorDokumen}}  (dosen saja)
   nilai/{satkerId}     total, huruf, rubrik[], langkah[], proses{skor, komponen[]}, manual{}, catatan, terbit
@@ -215,7 +215,8 @@ Selesai (R1 + sebagian R2):
 - Wasdal persediaan: opname semesteran (catatan opname tanpa selisih + riwayat), persediaan berpotensi usang, mutasi usang tanpa BA,
   temuan dari hasil rekonsiliasi (selisih tanpa penjelasan, BAR belum final); label Persediaan/Rekonsiliasi di daftar temuan.
 - Skenario persediaan: langkah bertipe mutasi persediaan (jenis, tanggal, barang, kuantitas, nilai FIFO, nomor dokumen)
-  + templat contoh persediaan (pembelian, pemakaian FIFO, usang, selisih opname).
+  + templat contoh persediaan (pembelian, pemakaian FIFO, usang, selisih opname); salin skenario ke kelas lain sebagai draf
+  (kunci ikut, nilai tidak, geser tahun opsional).
   Peta jalan R5 dst. ada di PRD SIMAN-like: https://claude.ai/artifact/9gZgnCFKePMgBPY9YiTxtx
 
 Backlog (urutan disarankan):
@@ -223,8 +224,7 @@ Backlog (urutan disarankan):
    `docs/UJI-COBA.md` bagian E). Berikutnya uji kelas kecil dengan mahasiswa sungguhan. Di `npm run dev`, listener yang gagal (indeks belum ada)
    dapat membuat Firestore SDK 11 macet (StrictMode) — produksi tidak terdampak; pertimbangkan upgrade SDK.
 2. Upgrade `react-router-dom` (peringatan `npm audit`) dan bendera masa depan v7.
-3. Skenario: salin skenario antar kelas.
-4. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
+3. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
 
 ## Penyederhanaan yang disengaja
 
