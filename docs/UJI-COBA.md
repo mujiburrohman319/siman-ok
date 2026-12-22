@@ -76,5 +76,6 @@ dan antarmuka dari build produksi.
 Catatan:
 - Pada `npm run dev`, Firestore SDK 11 dapat macet (`INTERNAL ASSERTION FAILED … ca9`) bila ada listener yang gagal
   karena indeks belum ada; pemicunya StrictMode yang memasang listener dua kali. Build produksi tidak terdampak.
+  SDK sudah dinaikkan ke 13; kasus ini belum diuji ulang (emulator tidak memerlukan indeks).
 - Setelah indeks dibuat, Dashboard/Telaah dosen di mode dev juga stabil (tidak ada lagi assertion SDK).
 - Berikutnya: uji kelas kecil dengan mahasiswa sungguhan (bagian C).
