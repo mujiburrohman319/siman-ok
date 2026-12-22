@@ -127,3 +127,25 @@ test('langkah persediaan: dicocokkan dengan mutasi persediaan; nilai keluar diuj
   const h3 = nilaiLangkah(P.langkah, P.kunci, [{ id: 'x', jenis: 'pembelian', tanggal: '2026-01-05', dokumen: { nomor: '240105/2026' } }])
   assert.equal(h3[0].skor, 0); assert.equal(h3[0].mutasiId, null); assert.ok(h3[0].kriteria.length >= 5)
 })
+
+test('salin skenario: draf di kelas tujuan, kunci ikut, nilai/id tidak; geser tahun opsional', async () => {
+  const { salinSkenario, tahunSkenario } = await import('../src/lib/penilaian.js')
+  const asal = { id: 'sk1', kelasId: 'k1', dosenUid: 'd', status: 'terbit', batas: '2026-06-30', createdAt: 1, ...T }
+  assert.equal(tahunSkenario(T.kunci), 2026)
+  const a = salinSkenario(asal, T.kunci, { kelasId: 'k2' })
+  assert.equal(a.data.status, 'draft'); assert.equal(a.data.kelasId, 'k2'); assert.equal(a.data.judul, T.judul)
+  assert.equal(a.data.disalinDari, 'sk1'); assert.equal(a.data.batas, '')
+  for (const x of ['id', 'dosenUid', 'createdAt', 'kunci']) assert.ok(!(x in a.data), x)
+  assert.deepEqual(a.kunci, T.kunci)
+  assert.notEqual(a.data.langkah, asal.langkah) // salinan, bukan referensi
+  assert.match(salinSkenario(asal, T.kunci, { kelasId: 'k1' }).data.judul, /\(salinan\)$/)
+
+  const b = salinSkenario(asal, T.kunci, { kelasId: 'k2', geser: { dari: 2026, ke: 2027 } })
+  assert.equal(b.data.batas, '2027-06-30')
+  assert.ok(b.data.judul.includes('2027') && !b.data.judul.includes('2026'))
+  assert.ok(b.data.langkah.every((l) => !l.narasi.includes('2026')))
+  assert.equal(b.kunci.l1.tanggal, '2027-03-15'); assert.equal(b.kunci.l1.nomorDokumen, 'NH-01/2027')
+  assert.equal(b.kunci.l4.target.nup, 2); assert.equal(b.kunci.l1.nilai, 15000000) // angka tidak diubah
+  assert.equal(b.kunci.l2.nomorDokumen, '240401/2027') // tahun di dalam nomor tetap terganti utuh
+  assert.throws(() => salinSkenario(asal, T.kunci, {}), /kelas tujuan/)
+})

@@ -203,3 +203,38 @@ export function templatSkenarioPersediaan(tahun = new Date().getFullYear()) {
     rubrik, langkah, kunci,
   }
 }
+
+/** Tahun yang paling sering dipakai tanggal kunci jawaban (dasar "geser tahun" saat menyalin). */
+export function tahunSkenario(kunci = {}) {
+  const hitung = {}
+  for (const k of Object.values(kunci)) for (const t of [k?.tanggal, k?.batas]) if (/^\d{4}-/.test(t || '')) hitung[t.slice(0, 4)] = (hitung[t.slice(0, 4)] || 0) + 1
+  const [th] = Object.entries(hitung).sort((a, b) => b[1] - a[1])[0] || []
+  return th ? Number(th) : null
+}
+
+/**
+ * Salinan skenario untuk kelas lain (atau kelas yang sama). Hasil selalu draf, tanpa nilai; kunci ikut disalin.
+ * geser = {dari, ke}: ganti tahun pada tanggal kunci, nomor dokumen, judul, petunjuk, narasi, dan batas pengerjaan.
+ * @returns {{data:object, kunci:object}} siap untuk simpanSkenario(null, data, kunci, uid)
+ */
+export function salinSkenario(s, kunci = {}, { kelasId, judul, geser = null } = {}) {
+  if (!kelasId) throw new Error('Pilih kelas tujuan')
+  const ganti = geser && geser.dari && geser.ke && Number(geser.dari) !== Number(geser.ke)
+    ? (v) => (typeof v === 'string' ? v.replace(new RegExp(`(?<!\\d)${geser.dari}(?!\\d)`, 'g'), String(geser.ke)) : v)
+    : (v) => v
+  const gantiObj = (o) => (o && typeof o === 'object' && !Array.isArray(o)
+    ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'object' ? gantiObj(v) : ganti(v)]))
+    : o)
+  const data = {
+    judul: (judul || '').trim() || (kelasId === s.kelasId ? `${ganti(s.judul)} (salinan)` : ganti(s.judul)),
+    petunjuk: ganti(s.petunjuk || ''),
+    batas: s.batas && ganti(s.batas) !== s.batas ? ganti(s.batas) : '',
+    status: 'draft',
+    kelasId,
+    rubrik: (s.rubrik || []).map((r) => ({ ...r })),
+    langkah: (s.langkah || []).map((l) => ({ ...l, narasi: ganti(l.narasi || '') })),
+    disalinDari: s.id || null,
+  }
+  const k = Object.fromEntries(data.langkah.map((l) => [l.id, gantiObj(kunci[l.id] || {})]))
+  return { data, kunci: k }
+}

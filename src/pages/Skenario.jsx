@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { collection, getDocs, where } from 'firebase/firestore'
-import { BookOpenCheck, Calculator, CheckCircle2, Eye, EyeOff, Plus, Save, Sparkles, Trash2, XCircle } from 'lucide-react'
+import { collection, doc, getDoc, getDocs, where } from 'firebase/firestore'
+import { BookOpenCheck, Calculator, CheckCircle2, Copy, Eye, EyeOff, Plus, Save, Sparkles, Trash2, XCircle } from 'lucide-react'
 import { db } from '../lib/firebase.js'
 import { useAuth } from '../lib/auth.jsx'
 import { useCollection, useDoc } from '../lib/hooks.js'
 import { muatDataProses, simpanNilai, simpanSkenario } from '../lib/db.js'
 import { JENIS_TRANSAKSI, JENIS_USULAN, KONDISI, rupiah, tanggalID } from '../lib/bmn.js'
-import { SUMBER_RUBRIK, nilaiSkenario, templatSkenario, templatSkenarioPersediaan } from '../lib/penilaian.js'
+import { SUMBER_RUBRIK, nilaiSkenario, salinSkenario, tahunSkenario, templatSkenario, templatSkenarioPersediaan } from '../lib/penilaian.js'
 import { JENIS_MUTASI } from '../lib/persediaan.js'
 import { KODE_PERSEDIAAN } from '../data/persediaan.js'
 import { skorKepatuhan, temuanWasdal } from '../lib/wasdal.js'
@@ -146,9 +146,11 @@ function Dosen() {
   const [pilih, setPilih] = useState(null) // id | 'baru'
   const [templat, setTemplat] = useState(null)
   const [tab, setTab] = useState('soal')
+  const [salin, setSalin] = useState(false)
+  const [setelahPindah, setSetelahPindah] = useState(null)
   const aktif = daftar.find((d) => d.id === pilih)
 
-  useEffect(() => { setPilih(null) }, [kid])
+  useEffect(() => { setPilih(setelahPindah); setSetelahPindah(null) }, [kid]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!kelas.length) return <Alert tone="slate">Buat kelas terlebih dahulu di menu Kelas & Satker.</Alert>
   return (
@@ -174,13 +176,73 @@ function Dosen() {
         {pilih === 'baru' && <Editor key={templat ? templat.judul : 'kosong'} kelasId={kid} awal={templat} onSimpan={(id) => setPilih(id)} />}
         {aktif && (
           <>
-            <Tabs items={[['soal', 'Soal & kunci'], ['nilai', 'Penilaian']]} value={tab} onChange={setTab} />
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <Tabs items={[['soal', 'Soal & kunci'], ['nilai', 'Penilaian']]} value={tab} onChange={setTab} />
+              <Button variant="secondary" onClick={() => setSalin(true)}><Copy size={15} /> Salin ke kelas…</Button>
+            </div>
+            {salin && <SalinSkenario s={aktif} kelas={kelas} onTutup={() => setSalin(false)}
+              onSelesai={(kelasTujuan, idBaru) => { setSalin(false); setTab('soal'); if (kelasTujuan === kid) setPilih(idBaru); else { setSetelahPindah(idBaru); setKelasId(kelasTujuan) } }} />}
             {tab === 'soal' ? <EditorAda key={aktif.id} s={aktif} /> : <Penilaian key={aktif.id} s={aktif} />}
           </>
         )}
         {!pilih && <Card><Kosong icon={BookOpenCheck}>Pilih skenario atau buat yang baru. Templat contoh memakai data contoh satker (12 NUP) sehingga langsung dapat dikerjakan.</Kosong></Card>}
       </div>
     </div>
+  )
+}
+
+/** Salin skenario (soal, rubrik, kunci) ke kelas lain sebagai draf; nilai tidak ikut. Opsional geser tahun. */
+function SalinSkenario({ s, kelas, onTutup, onSelesai }) {
+  const { user } = useAuth()
+  const toast = useToast()
+  const { data: kunci, loading } = useDoc(['skenario', s.id, 'kunci', 'jawaban'])
+  const lain = kelas.filter((k) => k.id !== s.kelasId)
+  const [kelasId, setKelasId] = useState(lain[0]?.id || s.kelasId)
+  const [judul, setJudul] = useState('')
+  const tahunAsal = tahunSkenario(kunci?.langkah || {})
+  const [geser, setGeser] = useState(false)
+  const [tahunBaru, setTahunBaru] = useState('')
+  const [proses, setProses] = useState(false)
+  const opsi = { kelasId, judul, geser: geser && tahunAsal ? { dari: tahunAsal, ke: Number(tahunBaru) || tahunAsal + 1 } : null }
+  const pratinjau = loading ? null : salinSkenario(s, kunci?.langkah || {}, opsi)
+
+  async function simpan() {
+    setProses(true)
+    try {
+      const snap = await getDoc(doc(db, 'skenario', s.id, 'kunci', 'jawaban'))
+      const h = salinSkenario(s, snap.data()?.langkah || {}, opsi)
+      const id = await simpanSkenario(null, h.data, h.kunci, user.uid)
+      toast.sukses(`Skenario disalin ke ${kelas.find((k) => k.id === kelasId)?.nama || 'kelas tujuan'} sebagai draf.`)
+      onSelesai(kelasId, id)
+    } catch (e) {
+      toast.galat(e)
+    } finally {
+      setProses(false)
+    }
+  }
+
+  return (
+    <Modal open onClose={onTutup} title="Salin skenario ke kelas">
+      <div className="space-y-4">
+        <Alert tone="slate">Soal, rubrik, dan kunci jawaban disalin. Nilai mahasiswa tidak ikut; salinan berstatus draf sampai Anda menerbitkannya.</Alert>
+        <Field label="Kelas tujuan"><Select value={kelasId} onChange={(e) => setKelasId(e.target.value)} options={kelas.map((k) => ({ value: k.id, label: `${k.nama}${k.id === s.kelasId ? ' (kelas ini)' : ''}` }))} /></Field>
+        <Field label="Judul salinan" hint="Kosong = sama dengan asal (ditambah “(salinan)” bila kelasnya sama)"><Input value={judul} placeholder={pratinjau?.data.judul} onChange={(e) => setJudul(e.target.value)} /></Field>
+        {tahunAsal && (
+          <div className="rounded-xl border border-slate-200 p-3">
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+              <input type="checkbox" checked={geser} onChange={(e) => setGeser(e.target.checked)} /> Geser tahun {tahunAsal} ke
+              <Input type="number" className="ml-1 w-24" value={tahunBaru || tahunAsal + 1} onChange={(e) => setTahunBaru(e.target.value)} disabled={!geser} aria-label="Tahun baru" />
+            </label>
+            <p className="mt-1.5 text-xs text-slate-500">Mengganti tahun pada tanggal kunci, nomor dokumen, judul, petunjuk, narasi, dan batas pengerjaan. Pastikan data contoh satker kelas tujuan memakai tahun yang sama.</p>
+            {geser && pratinjau?.data.langkah[0] && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Contoh langkah 1: {pratinjau.data.langkah[0].narasi}</p>}
+          </div>
+        )}
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+          <Button variant="secondary" onClick={onTutup}>Batal</Button>
+          <Button onClick={simpan} disabled={proses || loading}><Copy size={15} /> {proses ? 'Menyalin…' : 'Salin sebagai draf'}</Button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 

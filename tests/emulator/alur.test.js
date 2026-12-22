@@ -296,6 +296,23 @@ describe('skenario kasus: soal → jawaban mahasiswa → nilai otomatis → terb
     await masuk('mhs2')
     await ditolak(getDoc(doc(db, 'skenario', skId, 'nilai', s1.id)))
   })
+
+  test('dosen menyalin skenario ke kelas lain (draf, kunci ikut, nilai tidak); mahasiswa tidak melihat draf', async () => {
+    const { salinSkenario } = await import('../../src/lib/penilaian.js')
+    await masuk('dosen')
+    const k2 = (await lib.buatKelas({ nama: 'ASP 2B', mk: 'Manajemen BMN', tahunAkademik: '2026/2027', semester: 'Genap' }, uid.dosen)).id
+    const asal = { id: skId, ...(await getDoc(doc(db, 'skenario', skId))).data() }
+    const kunciAsal = (await getDoc(doc(db, 'skenario', skId, 'kunci', 'jawaban'))).data().langkah
+    const h = salinSkenario(asal, kunciAsal, { kelasId: k2, geser: { dari: 2026, ke: 2027 } })
+    const baru = await lib.simpanSkenario(null, h.data, h.kunci, uid.dosen)
+    const sb = (await getDoc(doc(db, 'skenario', baru))).data()
+    assert.equal(sb.status, 'draft'); assert.equal(sb.kelasId, k2); assert.equal(sb.disalinDari, skId)
+    assert.equal((await getDoc(doc(db, 'skenario', baru, 'kunci', 'jawaban'))).data().langkah.l1.tanggal, '2027-03-15')
+    assert.equal((await getDocs(collection(db, 'skenario', baru, 'nilai'))).size, 0)
+    assert.equal((await getDocs(collection(db, 'skenario', skId, 'nilai'))).size, 1) // asal tidak berubah
+    await masuk('mhs1')
+    await ditolak(getDoc(doc(db, 'skenario', baru)))
+  })
 })
 
 describe('persediaan: saldo awal → pemakaian FIFO → opname → LBKP persediaan', () => {
