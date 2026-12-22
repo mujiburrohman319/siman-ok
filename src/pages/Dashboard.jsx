@@ -1,5 +1,5 @@
 import { STATUS_RKBMN } from '../lib/perencanaan.js'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { AlertTriangle, CheckCircle2, ChevronRight, ClipboardList, Landmark, PieChart, Scale, TrendingDown, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth.jsx'
 import { useSatker } from '../lib/satker.jsx'

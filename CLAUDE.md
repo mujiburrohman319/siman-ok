@@ -25,7 +25,8 @@ Deploy App Hosting: `apphosting.yaml` + `server.js` (tanpa dependensi). `vite.co
 
 ## Stack dan prinsip
 
-- React 18 + Vite 6 + Tailwind 4, react-router 6, lucide-react.
+- React 18 + Vite 6 + Tailwind 4, react-router 7 (paket `react-router`, bukan `react-router-dom`), lucide-react, Firebase JS SDK 13.
+- `firebase-tools` sengaja tetap seri 15: seri 16 mewajibkan Java 25 untuk emulator.
 - Firebase Auth (email/kata sandi + Google) + Cloud Firestore named database `siman`.
   Masuk Google: popup, beralih ke redirect bila diblokir; pengguna tanpa profil diarahkan ke "Lengkapi profil".
 - **100% online**: Firestore satu-satunya sumber data. Jangan menambah localStorage/mode offline untuk data.
@@ -222,9 +223,8 @@ Selesai (R1 + sebagian R2):
 Backlog (urutan disarankan):
 1. Uji coba proyek sungguhan: alur 2–16, rules, dan 6 indeks collection group siap (Cek kesiapan 17/17; hasil di
    `docs/UJI-COBA.md` bagian E). Berikutnya uji kelas kecil dengan mahasiswa sungguhan. Di `npm run dev`, listener yang gagal (indeks belum ada)
-   dapat membuat Firestore SDK 11 macet (StrictMode) — produksi tidak terdampak; pertimbangkan upgrade SDK.
-2. Upgrade `react-router-dom` (peringatan `npm audit`) dan bendera masa depan v7.
-3. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
+   dapat membuat Firestore SDK 11 macet (StrictMode) — produksi tidak terdampak; SDK kini 13, belum diuji ulang pada kasus itu.
+2. Pembatasan kuota lampiran per satker; pratinjau gambar langsung di aplikasi.
 
 ## Penyederhanaan yang disengaja
 
